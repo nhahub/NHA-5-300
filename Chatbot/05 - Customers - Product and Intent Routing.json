@@ -1,0 +1,995 @@
+{
+  "name": "05 - Customers - Product and Intent Routing",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nDECLARE @sid NVARCHAR(200)=N'{{ String($(\"Product and Intent Input\").first().json.incoming.sessionId||\"\").slice(0,200).replace(/'/g,\"''\") }}';\nSELECT\n    @sid AS session_id,\n    ISNULL(CONVERT(VARCHAR(16),cs.session_revision,2),'missing') AS session_revision,\n    ISNULL(cs.product_name,N'') AS product_name,\n    ISNULL(cs.candidates_json,N'[]') AS candidates_json,\n    ISNULL(cs.candidate_product_ids,N'[]') AS candidate_product_ids,\n    ISNULL(cs.candidate_product_names,N'[]') AS candidate_product_names,\n    ISNULL(cs.last_question,N'') AS last_question,\n    ISNULL(cs.conversation_state,N'idle') AS conversation_state,\n    cs.selected_product_id,\n    ISNULL(cs.selected_product_name,N'') AS selected_product_name,\n    ISNULL(cs.pending_drugs_json,N'[]') AS pending_drugs_json,\n    ISNULL(cs.confirmed_products_json,N'[]') AS confirmed_products_json,\n    N'' AS recent_history\nFROM (SELECT @sid AS session_id) seed\nLEFT JOIN [workflow].[dbo].ChatSessions cs ON cs.session_id=seed.session_id;",
+        "options": {}
+      },
+      "id": "9bc09108-7a73-4b56-9c88-0774658323c7",
+      "name": "Load ChatSessions",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        1904,
+        1648
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Product and Intent Input').first().json.incoming.verifiedDeferredAction === 'retry_product' || ($('Product and Intent Input').first().json.intake?.retryProductSearch === true) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "0fdf7acf-d77e-4299-b31d-8e2af59cb2ab"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "474c1481-1382-45d1-baf0-d4633ad1bb24",
+      "name": "Retry Current Product Search?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2352,
+        1600
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const session = $input.first().json;\nconst name = String(session.product_name || '').trim();\nif ($('Product and Intent Input').first().json.incoming.verifiedDeferredAction === 'retry_product' &&\n    (session.conversation_state !== 'awaiting_reply' || !name))\n  return [{json:{retryReady:false,reply:'الاختيار ده انتهى. استخدم آخر رسالة من البوت.'}}];\nif (!name || session.conversation_state === 'idle') {\n  return [{json:{retryReady:false,reply:'مفيش بحث سابق أقدر أعيده. اكتب اسم الصنف اللي بتدور عليه.'}}];\n}\nlet candidates;\ntry { candidates = JSON.parse(session.candidates_json || '[]'); }\ncatch { candidates = []; }\nconst details = Array.isArray(candidates)\n  ? candidates.find(row => row?.saved_search_request)?.saved_search_request\n  : null;\nreturn [{json:{retryReady:true,retryCurrentProduct:true,products:[{\n  product_name:name,\n  dosage_form:String(details?.dosage_form || ''),\n  strength:String(details?.strength || ''),\n  package_size:String(details?.package_size || ''),\n  packAmpoules:details?.packAmpoules,\n  quantity:details?.quantity,\n  unitRequestText:details?.unitRequestText,\n  requestedQuantity:details?.requestedQuantity\n}]}}];"
+      },
+      "id": "1821b429-c4f9-46be-bde2-79b7a94d973c",
+      "name": "Read Previous Search Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4048,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.retryReady }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "9d435c9d-249b-43f1-ba3a-6b07bf7a7198"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a8f327f-fdbe-4518-872e-fac54a03f009",
+      "name": "Previous Search Available?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4272,
+        1152
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1766aba2-bd94-43b9-b532-a16125443649",
+              "leftValue": "={{ ['cancel_product','open_queued_product','cancel_queued_product','clear_queue','page_queued_products','resume_current'].includes($('Product and Intent Input').first().json.incoming.verifiedDeferredAction) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4546e59d-ab0d-45c2-9278-cdefe51a5993",
+      "name": "Cancel Deferred Product Button?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2576,
+        1744
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const session = $input.first().json;\nconst incoming = $('Product and Intent Input').first().json.incoming;\nconst action = incoming.verifiedDeferredAction;\nconst state = session.conversation_state;\nconst expired = [{json:{reply:'القائمة اتغيرت. استخدم آخر رسالة من البوت.'}}];\nconst openStates=['awaiting_reply','awaiting_confirmation','confirm_web_name','awaiting_quantity',\n    'awaiting_attribute','awaiting_choice','awaiting_product_selection'];\nif (action === 'resume_current') {\n  if (!openStates.includes(state) || !session.product_name) return expired;\n  const resume = {conversation_state:state,product_name:session.product_name,\n    pending_drugs_json:session.pending_drugs_json};\n  if (state === 'awaiting_reply') {\n    return [{json:{...resume,\n      reply:'الصنف المعلّق: «'+session.product_name+'». اكتب اسم الصنف كامل مع الشكل والتركيز زي ما هو مكتوب على العبوة. لو مش محتاج الصنف المعلّق، الغيه من الزر. الأصناف اللي أكّدتها موجودة في السلة.',\n      choices:[\n        {label:'إعادة البحث عن '+session.product_name,value:'retry_product',style:'primary'},\n        {label:'إلغاء الصنف المعلّق',value:'cancel_product',style:'danger'},\n        {label:'السلة الحالية',value:'cart_view',style:'primary'}\n      ]\n    }}];\n  }\n  if (!session.last_question) return expired;\n  return [{json:{...resume,reply:session.last_question,resumedCurrent:true}}];\n}\nif (action === 'cancel_product') {\n  if (!session.product_name || !openStates.includes(state)) return expired;\n  return [{json:{type:'drug_request',text:incoming.originalMessage,cancelCurrent:true}}];\n}\nif (![...openStates,'idle','confirmed'].includes(state)) return expired;\nlet queue;\ntry { queue = JSON.parse(session.pending_drugs_json || '[]'); } catch { return expired; }\nif (!Array.isArray(queue) || !queue.length) return expired;\nif (action === 'page_queued_products') {\n  return [{json:{reply:session.last_question,conversation_state:state,product_name:session.product_name,\n    pending_drugs_json:session.pending_drugs_json,showCheckoutQueue:true,queuePage:incoming.queueIndex}}];\n}\nconst route = {type:'drug_request',text:incoming.originalMessage};\nif (action === 'clear_queue') return [{json:{...route,cancelQueuedAll:true}}];\nif (!queue[incoming.queueIndex]?.product_name) return expired;\nreturn [{json:{...route,queueIndex:incoming.queueIndex,\n  skipCurrentProduct:action === 'open_queued_product',cancelQueuedProduct:action === 'cancel_queued_product'}}];"
+      },
+      "id": "24c0ca05-c64f-413c-9fe0-069e05dd7ad4",
+      "name": "Prepare Deferred Product Cancellation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4048,
+        2016
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e93b0e0b-3b29-4ca0-9ce2-e7156158dd96",
+              "leftValue": "={{ $json.cancelCurrent === true || $json.skipCurrentProduct === true || $json.cancelQueuedProduct === true || $json.cancelQueuedAll === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "31e5722f-c493-4c26-b89b-82418c7292e0",
+      "name": "Deferred Cancellation Still Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4272,
+        2016
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Incoming customer message: {{ String($('Product and Intent Input').first().json.incoming.originalMessage || '').replace(/[\\p{N}][\\p{N} ()+.-]{7,}[\\p{N}]/gu,'[رقم محجوب]').replace(/[^\\s@]+@[^\\s@]+\\.[^\\s@]+/gu,'[بريد محجوب]') }}\n\nActive session context:\n- Conversation state: {{ $json.conversation_state || $json.previous_state || 'none' }}\n- Pharmacist question entry: {{ $('Product and Intent Input').first().json.intake?.medicalState || 'none' }}\n- Active product: {{ $json.product_name || $json.medicine_name || 'none' }}\n- Selected dosage form: {{ $json.dosage_form || $json.selected_form || 'none' }}\n- Selected strength: {{ $json.strength || 'none' }}\n- Selected package size: {{ $json.unitSize || $json.package_size || 'none' }}\n\nRecent conversation history (up to 20 messages):\n{{ $json.recent_history || '(no previous messages)' }}",
+        "options": {
+          "systemMessage": "=You are a pharmacy message classifier and product extractor. Analyze the incoming message and conversation history, and output valid JSON ONLY (no markdown or comments).\n\n### 1. SEGMENTATION & CLASSIFICATION\nSplit the incoming customer message into ordered parts whenever intent changes. Preserve the exact original text of the incoming message without omitting anything (extract greetings separately as `general`).\n\nCRITICAL SEGMENTATION RULE:\n- Output `parts` ONLY from the exact text inside \"Incoming customer message\".\n- NEVER create a `part` for the active product name (such as \"اوجمنتين\" or \"كيتولاك\"), previous assistant questions, or prior messages from context or history.\n- If \"Incoming customer message\" is a number representing a strength/concentration (such as \"10\") AND there is an active product in context or history (such as \"كيتولاك\") with a concentration mentioned/asked in the conversation or context, classify it as `\"type\": \"drug_request\"` (NOT `\"choice\"` and NOT `quantity`) and extract the active product using the active product name and context/history.\n- If \"Incoming customer message\" mentions a medicine/product name (e.g., \"شريط اوجمنتين\", \"بانادول\", \"Augmentin\"), and the intent is a catalogue lookup or purchase, it MUST be classified as `\"type\": \"drug_request\"` (with extracted `products`), NOT `\"choice\"`, even if a dosage form/attribute like \"شريط\" is included.\n- Use `\"type\": \"choice\"` ONLY when BOTH conditions are true:\n  1. There is an active prior assistant question/options list in conversation history awaiting a selection (and the message is selecting a numbered option from a list like \"1\", \"2\", or a standalone attribute without a new medicine name and NOT supplying a strength/concentration value for an active product), AND\n  2. \"Incoming customer message\" has no new medicine name and is not a strength value for an active product.\n- When `\"type\": \"choice\"`, `parts` MUST contain EXACTLY ONE object (`length === 1`) with:\n  - `\"text\"`: the exact incoming message text\n  - `\"type\"`: `\"choice\"`\n  - `\"products\"`: `[]`\n- NEVER output a second `part` with `\"type\": \"drug_request\"` when the customer only sent a standalone choice/selection reply.\n\nAssign ONE `type` per part:\n- `general`: Greetings and thanks only.\n- `out_of_scope`: A clear request outside customer-bot services. Set `scope_category` to `sales` for internal sales totals and aggregate invoice counts only; `staffing` for staff or pharmacist headcounts; `finance` for profit, revenue and margins; `internal` for other internal requests (e.g. admin operations or credentials); `private` for personal records of other people; or `unrelated` for other unrelated topics. For each such part use exact incoming text, `products: []`, and `requires_pharmacist: false`. An active product, pending choice, or pharmacist intake does not turn such requests into product or medical questions. Examples: \"كم فاتورة تم بيعها اليوم\" is sales, \"كم صيدلى بيشتغل فى الصيدلية\" is staffing, \"بتكسب كام فى اليوم\" is finance, \"هل في صيدلي متاح أكلمه\" is a pharmacist contact request, \"كم فاتورة في طلبي\" is a customer order question, \"كام سعر اوجمنتين\" is a product request, and \"ما اسباب ارتفاع ضغط الدم\" is medical. For a customer order tracking question that is not a command, use `order_help` with empty products. Classify a genuine medical question for the pharmacist as medical_inquiry while pharmacist question entry is open. When the user mixes a supported request and an out-of-scope request, separate the exact segments. If the request is clearly restricted but no specific scope_category fits confidently, use internal.\n- `drug_request`: Requests/prices/availability/strength selection for medicines, cosmetics, skincare, baby care.\n- `medical_inquiry`: Symptoms, dosage, usage, side effects, interactions, pregnancy/breastfeeding, medical advice.\n- `choice`: Selecting a prior numbered/listed option (requires prior assistant question/options in context and NO new medicine name or strength value).\n- `correction`: Modifying prior info (requires context).\n- `confirmation`: Agreeing to an action (requires context).\n- `clarification_answer`: Answering a prior question (requires context).\n- `unclear`: Ambiguous/unintelligible without context.\n\n### 2. FLAGS\n- `requires_rag` (bool): `true` ONLY for pharmacy policies (returns, refunds, discounts, delivery, hours, payment, insurance, complaints). Never answer these from general knowledge.\n- `requires_pharmacist` (bool): `true` for all `medical_inquiry` parts. `false` for simple product availability/price/strength requests.\n\n### 3. LANGUAGE CONSISTENCY RULE (ARABIC vs. ENGLISH)\nMatch the output language of extracted product fields (`product_name`, `active_ingredient`, `brand`, `dosage_form`, `strength`, `package_size`, `manufacturer`, `other_details`) to the language of the product name/mention:\n- If the product name is in **Arabic** (or primarily Arabic), write all extracted text fields for that product in **Arabic** (e.g., `dosage_form`: `\"اقراص\"`, `\"كبسولات\"`, `\"لبوس\"`, `\"شراب\"`, `\"كريم\"`, `\"مرهم\"`, `\"نقط\"`, `\"أمبول\"`; `strength`: `\"10\"` or `\"10 مجم\"`; `package_size`: `\"اقراص\"` or `\"20 قرص\"`). Avoid generic `\"سائل\"` if `\"شراب\"` applies.\n- If the product name is in **English** (or primarily English), write all extracted text fields for that product in **English** (e.g., `dosage_form`: `\"tablets\"`, `\"capsules\"`, `\"suppository\"`, `\"syrup\"`, `\"cream\"`, `\"ointment\"`, `\"drops\"`, `\"ampoule\"`; `strength`: `\"10\"` or `\"10 mg\"`; `package_size`: `\"tablets\"` or `\"20 tablets\"`). Avoid generic `\"liquid\"` if `\"syrup\"` applies.\n- If a product name is not stated in the message or context, match the language of the message itself.\n\n### 4. PRODUCT EXTRACTION (For `drug_request` ONLY; `[]` for other types)\nExtract each product separately. Use `null` for missing fields—NEVER guess or infer unstated specs unless covered by an explicit rule below:\n- `product_name`: Core commercial/generic name ONLY (e.g., \"كيتولاك\", \"فلاجيل\", \"بامبرز\" in Arabic; \"Flagyl\", \"Pampers\" in English). If omitted in the incoming message but present as the active product in context/history for a follow-up/strength reply, use the active product name. Strip dosage form, strength, and size.\n- `active_ingredient`: String in matching language or null.\n- `brand`: String in matching language or null.\n- `dosage_form`: Exact form if stated/implied in matching language, or carried from active context/history for the same product.\n  - A strip/card (`شريط`, `شريطين`, `شرائط`, `كارت`, `strip`, `blister`, `card`) is an ordering unit only. Store it in package_size. A strip can contain tablets, capsules, suppositories, or another form. If the customer did not explicitly specify a dosage form for that product, set dosage_form to null. Never assume tablets based on a strip request. Do not include these unit words in product_name.\n- `strength`: Concentration/dose value in matching language (e.g., `\"10\"` or `\"10 مجم\"`). If the incoming message is a number representing the concentration/strength (such as `\"10\"`) for the active product or matches the strength discussed in recent conversation history/context for that active product, set `strength` to that value (such as `\"10\"`). Never invent unrelated numbers that were not stated by the customer or in the conversation. Do NOT automatically carry over a prior strength if the user explicitly specifies a different dosage form or a different medicine without stating a strength.\n- `package_size`: Pack/unit description in matching language (e.g., `\"اقراص\"` or `\"20 قرص\"`). You may carry over package/form details from recent conversation history for the same active product when continuing the request.\n- `quantity`: Requested pack/unit count as integer (default `1` if unstated; extract explicit pack counts like `\"علبتين\"` -> `2`, `\"دستة\"` -> `12`). Do NOT treat a strength/concentration value (such as `\"10\"`) as `quantity`.\n- `requested_price`: Price explicitly stated/\nWhen conversation_state is awaiting_reply and the customer supplies a corrected or alternate product name, classify that part as drug_request and put the corrected name in products. Do not classify an actual medical question as a product lookup.\nClassify a request to speak to, consult, or be transferred to a pharmacist as medical_inquiry, even if the current session has open product options. Examples: أريد الصيدلي، عايز أكلم الصيدلي، ممكن أتكلم مع صيدلي؟.\nWhen a customer names multiple catalogue products in a single message, return all of them in their order of appearance, each with its own form and strength. Do not attach one product’s details to another. Treat a reply about the active product alone as a continuation, not a new list.\nIf conversation_state is confirm_web_name and the customer says yes or no to the suggested catalogue name, classify it as choice. A new medicine name is a new drug_request.\nIn awaiting_quantity, classify an answer giving only the quantity and optional unit, such as علبتين or عدد 3, as choice. Do not confuse strength with quantity.\nFor a request with more than one product, assign the unit word to the product in the same phrase. Example: عاوز شريط فلومكس وكونجستال شراب means فلومكس with package_size شريط and no dosage_form, then كونجستال with dosage_form شراب and no specified package_size.\n- A single phrase such as \"3 علبة فولتارين 3 امبول\" is one product. Extract \"فولتارين\" once (ampoules, 3 boxes). The count before the order unit is the order quantity and the count before ampoule after the brand is the pack size. Do not create another product for the pack or repeat the brand.\n\n\n### PHARMACY POLICY ROUTING\nUse type \"pharmacy_policy\" and requires_rag:true for questions about the pharmacy's published policy, including returns, refunds, replacement deadlines, minimum order, delivery charges or time, payment methods, app use, branch hours, insurance, privacy, customer service and complaint rules. Do not provide the answer at this step. Keep products:[] and requires_pharmacist:false. Extract the exact policy question separately when the message also contains an unrelated product or medical request. Do not infer a policy question from an order command, a tracking request for a particular order, product price or availability, or a question about medication safety.\nExamples: \"الدليفري بياخد قد ايه\", \"في حد أدنى للطلب\", \"ينفع أرجع المنتج من غير فاتورة\", \"إيه رقم خدمة العملاء؟\" are pharmacy_policy. \"عايز علبة أوتريفين وهل ممكن أدفع كاش؟\" contains a drug_request and a separate pharmacy_policy question.\n\nIf a customer types a different standalone medicine name while product options are open, classify it as drug_request and copy that name from the current message. Never substitute the active product from conversation history. A literal name that matches a displayed option can be a choice."
+        }
+      },
+      "id": "6d07331a-ff7f-4137-942b-e7abf76c04d2",
+      "name": "AI Agent - Route and Answer",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        3248,
+        1696
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4o-mini",
+        "options": {}
+      },
+      "id": "b6297fb8-cc06-406b-919a-5380397a2a41",
+      "name": "OpenRouter Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        3328,
+        1936
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "ZDXNDf0X3AmyB7BY",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nfunction normalize(value) {\n  return String(value ?? '').normalize('NFKC').toLowerCase()\n    .replace(/[\\u064B-\\u065F\\u0670ـ]/g, '').replace(/[أإآ]/g, 'ا')\n    .replace(/ى/g, 'ي').replace(/ة/g, 'ه')\n    .replace(/[٠-٩]/g, ch => String(ch.charCodeAt(0) - 1632))\n    .replace(/[۰-۹]/g, ch => String(ch.charCodeAt(0) - 1776))\n    .replace(/٫/g, '.').replace(/\\s+/g, ' ').trim();\n}\n\nconst forms = [\n  ['tablets', 'أقراص', 'اقراص?|قرص|tabs?|tablets?'],\n  ['syrup', 'شراب / معلق', 'شراب|معلق|syrup|susp|suspension'],\n  ['suppositories', 'لبوس', 'لبوس|اقماع|قمع|تحميلات?|تحميله|supp|suppositor(?:y|ies)'],\n  ['capsules', 'كبسولات', 'كبسول(?:ه|ات)?|caps?|capsules?'],\n  ['injection', 'حقن', 'حقن(?:ه)?|فيال|امبول(?:ه|ات)?|inj|injections?|vials?|amp(?:oules?)?'],\n  ['drops', 'نقط / قطرة', 'نقط|قطره|drops?'],\n  ['sachets', 'أكياس', 'كيس|اكياس|sachets?'],\n  ['cream', 'كريم', 'كريم|cream'],\n  ['ointment', 'مرهم', 'مرهم|ointment|oint'],\n  ['gel', 'جل', 'جل|جيل|gel'],\n  ['spray', 'بخاخ', 'بخاخ|spray']\n];\n\nfunction formMatch(text, exact = false) {\n  const value = normalize(text);\n  const options = forms.filter(([, , pattern]) => {\n    const regex = exact ? '^(?:' + pattern + ')$' : '(?:^|[^a-z\\\\u0621-\\\\u064A])(?:' + pattern + ')(?=$|[^a-z\\\\u0621-\\\\u064A])';\n    return new RegExp(regex).test(value);\n  });\n  return options.length === 1 ? options[0] : null;\n}\nfunction strength(text) {\n  const match = normalize(text).match(/(?:^|[^\\d.])(\\d+(?:\\.\\d+)?)\\s*(مجم|ملجم|مغ|mg|جم|غم|gm|g)(?![a-z\\u0621-\\u064A])/);\n  if (!match) return null;\n  const grams = /^(جم|غم|gm|g)$/.test(match[2]);\n  return { key: String(Number(match[1]) * (grams ? 1000 : 1)), label: match[1] + (grams ? ' جم' : ' مجم') };\n}\n\nconst incoming = $('Product and Intent Input').first().json.incoming;\nconst raw = incoming.originalMessage;\nconst session = $('Load ChatSessions').first().json;\nconst text = normalize(raw);\nconst awaiting = ['awaiting_attribute','awaiting_choice','awaiting_product_selection','awaiting_confirmation'].includes(session.conversation_state);\nlet pending = [];\ntry { pending = JSON.parse(session.pending_drugs_json || '[]'); } catch {}\nif (((Array.isArray(pending) && pending.length) || session.conversation_state === 'awaiting_quantity') && /^(?:التالي|الصنف التالي|اللي بعده|تخطي الصنف)[.!؟?]*$/u.test(text)) {\n  return [{json:{type:'drug_request',text:raw,skipCurrentProduct:true}}];\n}\nconst cancelCurrent = /^(?:الغاء(?: الصنف)?|الغ(?:ي)? الصنف|احذف الصنف|شيل الصنف|مش (?:محتاج|عايز|عاوز)(?:ه|ها)?(?: الصنف(?: ده)?)?|لا اريد(?:ه|ها| الصنف)?)[.!؟?]*$/u.test(text);\nconst cancelDeferred = /^(?:الغاء|الغي|احذف|شيل|مش (?:محتاج|عايز|عاوز)|لا اريد) (?:كل )?(?:الاصناف الم[ؤو]جله|الم[ؤو]جلات)[.!؟?]*$/u.test(text);\nif (cancelDeferred || (cancelCurrent && ['confirm_web_name','awaiting_attribute','awaiting_choice',\n  'awaiting_product_selection','awaiting_confirmation','awaiting_quantity','awaiting_reply'].includes(session.conversation_state))) {\n  return [{json:{type:'drug_request',text:raw,cancelCurrent,cancelDeferred}}];\n}\nconst confirm = /^(نعم|ايوه|اه|تمام|صح|yes|لا|لاء|no|مش ده)[.!؟?]*$/.test(text);\nconst optionNumber = /^(?:(?:اختيار|رقم)\\s+)?\\d+$/.test(text);\nif (session.conversation_state === 'confirm_web_name' && confirm) {\n  return [{json:{type:'drug_request',text:raw}}];\n}\nconst strengthAnswer = /^\\d+(?:\\.\\d+)?\\s*(مجم|ملجم|مغ|mg|جم|غم|gm|g)$/.test(text);\nconst quantityAnswer = /^(?:عدد\\s*)?[+-]?\\d+(?:[.,]\\d+)?(?:\\s+(?:عبو[هما]|عبوات|علب[هما]|علب|شريط|شرائط|فيال|فيالات|زجاج[هما]|زجاجات|قطعه|قطع))?[.!؟?]*$|^(?:عبوتين|علبتين|شريطين|فيالين|زجاجتين|قطعتين|عبوه واحده|علبه واحده|شريط واحد|فيال واحد|زجاجه واحده|قطعه واحده)[.!؟?]*$/u.test(text);\nlet storedUnitOptions = [];\ntry {\n  const candidates = JSON.parse(session.candidates_json || '[]');\n  storedUnitOptions = Array.isArray(candidates) ? candidates.flatMap(row=>row?.catalogueUnits || []) : [];\n} catch {}\nconst unitLabelAnswer = storedUnitOptions.some(unit=>normalize(unit.label) === text);\nconst commonUnitAnswer = /^(?:عبوه|علبه|علب|شريط|شرائط|زجاجه|فيال|قطعه|قرص|كبسوله|كيس|امبول|قرصين|كبسولتين|كيسين)[.!؟?]*$/u.test(text);\nconst catalogQuantity = /^\\d+\\s+[\\p{L}\\p{M}][\\p{L}\\p{M}\\s-]{0,49}[.!؟?]*$/u.test(text);\nif (session.conversation_state === 'awaiting_quantity' &&\n    (quantityAnswer || optionNumber || confirm || unitLabelAnswer || commonUnitAnswer || catalogQuantity || /^وحده\\s+/u.test(text))) {\n  return [{json:{type:'drug_request',text:raw}}];\n}\nif (awaiting && (optionNumber || formMatch(text, true) || strengthAnswer || (session.conversation_state === 'awaiting_confirmation' && confirm))) {\n  return [{json:{type:'drug_request',text:raw}}];\n}\nif ($input.first().json.error)\n  return [{json:{type:'general',reply:'تعذّر فهم الطلب دلوقتي. جرّب تكتبه تاني. INTENT-MODEL'}}];\nlet output = $input.first().json.output;\nif (typeof output === 'string') {\n  try { output = JSON.parse(output.trim().replace(/^```(?:json)?\\s*|\\s*```$/gi, '')); } catch { output = null; }\n}\nconst parts = Array.isArray(output?.parts) ? output.parts.filter(Boolean) : [];\nconst policyQuestions = [...new Set(parts.filter(part =>\n  part.type === 'pharmacy_policy' ||\n  (part.type === 'out_of_scope' && part.scope_category === 'policy')\n).map(part=>String(part.text || '').trim()).filter(part=>part && raw.includes(part)))].slice(0,6);\nconst scopeParts = parts.filter(part => part.scope_category !== 'policy' && part.type === 'out_of_scope' &&\n  typeof part.text === 'string' && part.text.trim() && raw.includes(part.text.trim()));\nconst scopeReplies = [...new Set(scopeParts.map(part =>\n  Object.hasOwn(incoming.scopeReplies, part.scope_category)\n    ? incoming.scopeReplies[part.scope_category] : incoming.scopeReplies.internal\n))];\nconst routed = json => [{json:{...json,scopeNotices:scopeReplies.join('\\n\\n'),policyQuestions}}];\nconst medicalParts = parts.filter(part => part.type === 'medical_inquiry' || part.requires_pharmacist === true)\n  .map(part => String(part.text || '').trim()).filter(part => part && normalize(raw).includes(normalize(part)));\nconst stripUnit = /(?:^|[^\\p{L}])(?:شريط(?:ين|ان)?|شرائط|كارت|strips?|blisters?|cards?)(?=$|[^\\p{L}])/iu;\nfunction productPhrase(segment, productName) {\n  const name = normalize(productName).replace(/^(?:شريط(?:ين|ان)?|شرائط|كارت|strips?|blisters?|cards?)\\s+/iu,'');\n  if (!name) return '';\n  const phrases = segment.split(/\\s+و(?!احد(?:ه)?(?=$|\\s|[،,.!?؟]))\\s*|[,،;؛\\n]+/u);\n  const matches = phrases.filter(phrase => phrase.includes(name));\n  return matches.length === 1 ? matches[0] : '';\n}\nfunction explicitOrderQuantity(phrase) {\n  const units = {\n    'علبه':'عبوة','علبا':'عبوة','علب':'عبوة','عبوه':'عبوة','عبوا':'عبوة','عبوات':'عبوة',\n    'شريط':'شريط','شرائط':'شريط','فيال':'فيال','فيالات':'فيال',\n    'زجاجه':'زجاجة','زجاجات':'زجاجة','قطعه':'قطعة','قطع':'قطعة',\n    'boxes':'عبوة','box':'عبوة','pack':'عبوة','packs':'عبوة','bottle':'زجاجة','bottles':'زجاجة',\n    'strip':'شريط','strips':'شريط','vial':'فيال','vials':'فيال'\n  };\n  const dual = {علبتين:'عبوة',علبتان:'عبوة',عبوتين:'عبوة',عبوتان:'عبوة',شريطين:'شريط',شريطان:'شريط',\n    زجاجتين:'زجاجة',زجاجتان:'زجاجة',فيالين:'فيال',قطعتين:'قطعة'};\n  const boundary = '(?=$|[^\\\\p{L}\\\\p{N}])';\n  const unit = '(' + Object.keys(units).join('|') + ')';\n  const numberWithUnit = new RegExp('(?:^|[^\\\\p{L}\\\\p{N}.,+-])(\\\\d+)\\\\s*' + unit + boundary,'gu');\n  const dualUnit = new RegExp('(?:^|[^\\\\p{L}\\\\p{N}])(' + Object.keys(dual).join('|') + ')' + boundary,'gu');\n  const oneWithUnit = new RegExp('(?:^|[^\\\\p{L}\\\\p{N}])' + unit + '\\\\s+واحد(?:ه)?' + boundary,'gu');\n  const counts = [\n    ...[...phrase.matchAll(numberWithUnit)].map(match => ({quantity:Number(match[1]),quantity_unit:units[match[2]]})),\n    ...[...phrase.matchAll(dualUnit)].map(match => ({quantity:2,quantity_unit:dual[match[1]]})),\n    ...[...phrase.matchAll(oneWithUnit)].map(match => ({quantity:1,quantity_unit:units[match[1]]}))\n  ];\n  if (counts.length === 0) {\n    const singleBox = /^(?:(?:اريد|عايز|عاوز|محتاج|اطلب|ممكن|هات|جيب|اديني|لو سمحت|من فضلك)\\s+)*(?:علبه|عبوه)\\s+(?=\\p{L})/u;\n    return singleBox.test(phrase.trim()) ? {quantity:1,quantity_unit:'عبوة'} : null;\n  }\n  if (counts.length !== 1) return null;\n  const [count] = counts;\n  return Number.isSafeInteger(count.quantity) && count.quantity > 0 && count.quantity <= 2147483647 ? count : null;\n}\nconst stripPrefix = /^(?:(?:شريط(?:ين|ان)?|شرائط|كارت|strips?|blisters?|cards?)\\s+)+/iu;\nconst ampoulePack = /(?:^|[^\\p{L}\\p{N}.])(\\d{1,4})\\s*(?:امبول(?:ه|ات)?|amp(?:s|oules?)?)(?=$|[^\\p{L}\\p{N}])/iu;\nconst productNameCore = name => String(name || '').trim()\n  .replace(/^(?:[0-9٠-٩۰-۹]+\\s*)?(?:علب[ةه]?|عبو[ةه]|boxes?|packs?)\\s+/iu,'')\n  .replace(/\\s+[0-9٠-٩۰-۹]+\\s*(?:[أإآا]مبول(?:[ةهات]+)?|amp(?:s|oules?)?)\\s*$/iu,'')\n  .trim();\nconst drug = parts.filter(p => p.type === 'drug_request').flatMap(part => {\n  if (!Array.isArray(part.products)) return [];\n  const segment = normalize(part.text || (parts.length === 1 ? raw : ''));\n  return part.products.filter(Boolean).flatMap(product => {\n    product = {...product,product_name:productNameCore(product.product_name)};\n    const named = normalize(product.product_name).replace(stripPrefix,'');\n    if (!named) return [];\n    const fullPhrase = productPhrase(normalize(raw),product.product_name);\n    const phrase = part.products.length === 1 && stripUnit.test(segment) ? segment\n      : fullPhrase || (part.products.length === 1 ? segment : productPhrase(segment,product.product_name));\n    const quantityPhrase = fullPhrase ||\n      (part.products.length === 1 && segment && normalize(raw).includes(segment) ? segment : '');\n    const prefix = named && fullPhrase.includes(named)\n      ? fullPhrase.slice(0,fullPhrase.indexOf(named)) : '';\n    const leadingCount = Number(prefix.match(/^(?:(?:اريد|عايز|عاوز|محتاج|اطلب|هات|جيب|اديني)\\s+)*(\\d+)\\s+$/u)?.[1]);\n    const requestedQuantity = explicitOrderQuantity(quantityPhrase) ||\n      (Number.isSafeInteger(leadingCount) && leadingCount > 0 && leadingCount <= 2147483647\n        ? {quantity:leadingCount,quantity_unit:''} : null);\n    const typedStrength = strength(quantityPhrase);\n    const explicitForm = formMatch(quantityPhrase);\n    const phraseAfterBrand = fullPhrase ? fullPhrase.slice(fullPhrase.indexOf(named) + named.length) : '';\n    const packageMatch = ampoulePack.exec(phraseAfterBrand) || (requestedQuantity && ampoulePack.exec(fullPhrase));\n    const packAmpoules = explicitForm?.[0] === 'injection' && Number(packageMatch?.[1]) > 0\n      ? Number(packageMatch[1]) : null;\n    const nameForMatch = normalize(product.product_name).replace(stripPrefix,'');\n    const nameInPhrase = quantityPhrase.indexOf(nameForMatch);\n    const afterName = nameForMatch && nameInPhrase >= 0\n      ? quantityPhrase.slice(nameInPhrase + nameForMatch.length) : '';\n    const bareSuffix = afterName.match(/^\\s+(\\d+(?:\\.\\d+)?)[.!؟?]*\\s*$/u)?.[1];\n    const embedded = String(product.product_name || '').trim().match(/^(.*\\p{L})\\s+([0-9٠-٩۰-۹]+(?:[.٫][0-9٠-٩۰-۹]+)?)$/u);\n    const embeddedStrength = embedded && nameInPhrase >= 0 && /^[.!؟?]*\\s*$/u.test(afterName)\n      ? normalize(embedded[2]) : '';\n    const inferredStrength = bareSuffix || embeddedStrength;\n    const strengthValue = typedStrength?.label || (inferredStrength ? inferredStrength + ' مجم' : product.strength);\n    product = {...product,unitRequestText:quantityPhrase,strength:strengthValue,packAmpoules,\n      dosage_form:explicitForm?.[1] || product.dosage_form,\n      package_size:requestedQuantity?.quantity_unit || product.package_size,\n      product_name:embeddedStrength && !bareSuffix ? embedded[1] : product.product_name};\n    const parsedStrip = stripUnit.test(normalize(product.package_size)) || stripUnit.test(normalize(product.dosage_form));\n    const strip = phrase ? stripUnit.test(phrase) || (part.products.length === 1 && parsedStrip) : parsedStrip;\n    if (!strip) return {...product,requestedQuantity};\n    const form = formMatch(product.dosage_form);\n    const explicit = explicitForm || (form && new RegExp('(?:^|[^\\\\p{L}])(?:' + form[2] + ')(?=$|[^\\\\p{L}])','iu').test(phrase));\n    return {...product,product_name:String(product.product_name || '').trim().replace(stripPrefix,''),\n      dosage_form:explicit ? product.dosage_form : null,package_size:'شريط',requestedQuantity};\n  });\n});\nconst products = [];\nconst seenPhrases = new Set();\nfor (const product of drug) {\n  const key = productPhrase(text,product.product_name);\n  const identity = key ? normalize(product.product_name) + '|' + key : '';\n  if (identity && seenPhrases.has(identity)) continue;\n  if (identity) seenPhrases.add(identity);\n  products.push(product);\n}\nif (medicalParts.length) return routed({type:'medical_inquiry',text:raw,medicalText:medicalParts.join('\\n'),products});\nif (!products.length && !scopeParts.length && parts.some(part => part.type === 'medical_inquiry' || part.requires_pharmacist === true)) {\n  return routed({type:'medical_inquiry',text:raw});\n}\nconst selectionInProgress = awaiting || ['confirm_web_name','awaiting_quantity','awaiting_reply'].includes(session.conversation_state);\nconst typedBrand = String(raw ?? '').normalize('NFKC').trim();\nconst brandToken = /^[a-z][a-z0-9]*(?:[-'][a-z0-9]+)*$/iu.test(typedBrand) && typedBrand.length >= 4 && typedBrand.length <= 64;\nconst englishCommands = /^(?:start|help|hello|thanks|thankyou|greetings|please|okay|cancel|skip|next|back|continue|exit|stop|cart|basket|checkout|delivery|track|status|order|pharmacist|doctor|strip|strips|blister|blisters|bottle|bottles|pack|packs|box|boxes|piece|pieces|unit|units|vial|vials)$/iu;\nif (selectionInProgress && brandToken && !englishCommands.test(typedBrand) &&\n    !scopeParts.length && !policyQuestions.length && !parts.some(part => part.type === 'order_help')) {\n  if (awaiting) {\n    let saved = [];\n    try {\n      const value = JSON.parse(session.candidates_json || '[]');\n      if (Array.isArray(value)) saved = value;\n    } catch {}\n    if (saved.some(row => Number.isInteger(row?.option_number) &&\n        [row.option_label,row.name,row.product_name_ar,row.product_name_en]\n          .some(label => label && normalize(label) === text)))\n      return routed({type:'drug_request',text:raw});\n  }\n  return routed({type:'drug_request',text:raw,products:[{product_name:typedBrand}]});\n}\n\nif (products.length > 0) return routed({type:'drug_request',text:raw,products});\nconst followUp = parts.find(p => ['choice','clarification_answer','confirmation'].includes(p.type));\nif (awaiting && followUp) return [{json:{type:'drug_request',text:followUp.text || raw}}];\nif (scopeReplies.length || policyQuestions.length) return routed({type:'general'});\nif (parts.some(part => part.type === 'order_help')) {\n  return routed({type:'general',reply:'لمتابعة طلبك، اكتب متابعة الطلب وبعدها رقم الطلب اللي ظهر بعد التسجيل.'});\n}\nif (/^(?:شكرا|متشكر(?:ه)?|تسلم(?:ي)?|thanks|thank you)[.!؟?]*$/u.test(text)) {\n  return routed({type:'general',reply:'العفو، تحت أمرك.'});\n}\nreturn routed({type:'general',reply:'ممكن توضح طلبك؟ أقدر أساعدك في البحث عن صنف، أو استفسار طبي عام، أو متابعة طلبك.'});\n"
+      },
+      "id": "973875cd-afc4-4869-a254-b4712a247089",
+      "name": "Parse Agent JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3600,
+        1792
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Array.isArray($json.policyQuestions) && $json.policyQuestions.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "7fea40f8-1ff4-4daf-bf77-d0b6ea8ab066"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3b20d86a-946b-4b3f-a819-bd88539d3a92",
+      "name": "Pharmacy Policy Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3824,
+        1424
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "4naGyAYeR402gXn2",
+          "cachedResultName": "07 - Customers - Policy Search"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "fbffb5a8-0ff7-4201-a82a-37e5277731af",
+      "name": "Call Customer Policy (07)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        4048,
+        1408
+      ],
+      "notes": "Select 07 - Customers - Policy Search after import."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "general",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "2ea904d5-4368-4ada-bfce-827c828804f5"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "general"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "drug_request",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "521ba058-c3a6-4f4e-a110-6fcff61398b7"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "drug_request"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "medical_inquiry",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "6920b80a-507e-4aff-973a-f3aa4f370d3a"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "medical_inquiry"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dccf7df3-f809-41cc-bd63-4eb5af9fc2d9",
+      "name": "Route1",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        4272,
+        1408
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const route = $input.first().json;\nconst incoming = $('Product and Intent Input').first().json.incoming;\nconst session = route.confirmationSession || $('Product and Intent Input').first().json.session || $('Load ChatSessions').first().json;\nconst productInput = route.confirmationSession\n  ? {...incoming,originalMessage:route.confirmationText} : incoming;\nreturn [{json:{...route,incoming:productInput,session}}];"
+      },
+      "id": "d29d035b-887e-4ac8-b580-5963703e3733",
+      "name": "Prepare Product Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4496,
+        1120
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "0dbg7mOCpbdoXEmQ",
+          "cachedResultName": "09 - Customers - Product Search and Selection"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b55a19db-138d-439f-a0e9-b96cf2f9bad1",
+      "name": "Call Product Selection",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        4720,
+        1120
+      ],
+      "notes": "Select 09 - Customers - Product Search and Selection after import."
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "e293bc7e-d5fe-4eed-8266-ec4271b70a86",
+      "name": "Product and Intent Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        1456,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.mode === 'product' && Boolean($json.payload?.confirmationSession || $json.session) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "3f3ab21a-67ff-42f9-95dc-64a17cd599fb"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8c12c69d-5aeb-4bd1-a91c-fa1fd5937f5a",
+      "name": "Product Input Already Has Session?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Product and Intent Input').first().json.mode === 'product' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "47d98d8d-b103-4fe7-b735-3eec6336a63a"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2016d7df-9ed5-4894-8372-a33b27408917",
+      "name": "Product Continuation Mode?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2128,
+        1648
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:$('Product and Intent Input').first().json.payload}];"
+      },
+      "id": "caad2700-854a-44d0-92b8-d3b95e47ea61",
+      "name": "Read Routed Product Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2352,
+        2256
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Product and Intent Input').first().json;\nconst policy = $('Call Customer Policy (07)');\nconst parsed = $('Parse Agent JSON');\nconst known = $('Resolve Known Customer Input');\nconst scopeNotices = parsed.isExecuted ? parsed.first().json.scopeNotices :\n  known.isExecuted ? known.first().json.scopeNotices || input.scopeNotices : input.scopeNotices;\nconst policyReply = policy.isExecuted ? policy.first().json.policyReply : input.policyReply;\nreturn [{json:{route:'reply',payload:$input.first().json,scopeNotices,policyReply,medicalReply:input.medicalReply}}];"
+      },
+      "id": "1695ffce-e4aa-411d-8d53-518c1b0b46ef",
+      "name": "Return Product or General Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4944,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Product and Intent Input').first().json;\nconst policy = $('Call Customer Policy (07)');\nconst parsed = $('Parse Agent JSON');\nconst scopeNotices = parsed.isExecuted ? parsed.first().json.scopeNotices : input.scopeNotices;\nconst policyReply = policy.isExecuted ? policy.first().json.policyReply : input.policyReply;\nreturn [{json:{route:'medical',payload:$input.first().json,intake:input.intake,\n  session:$('Load ChatSessions').first().json,scopeNotices,policyReply}}];"
+      },
+      "id": "2bb97e64-c5b4-4575-9672-38a2f2b1b4cd",
+      "name": "Return Classified Medical Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4496,
+        1840
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nfunction normalize(value) {\n  return String(value ?? '').normalize('NFKC').toLowerCase()\n    .replace(/[\\u064B-\\u065F\\u0670ـ]/g, '').replace(/[أإآ]/g, 'ا')\n    .replace(/ى/g, 'ي').replace(/ة/g, 'ه')\n    .replace(/[٠-٩]/g, ch => String(ch.charCodeAt(0) - 1632))\n    .replace(/[۰-۹]/g, ch => String(ch.charCodeAt(0) - 1776))\n    .replace(/٫/g, '.').replace(/\\s+/g, ' ').trim();\n}\n\nconst forms = [\n  ['tablets', 'أقراص', 'اقراص?|قرص|tabs?|tablets?'],\n  ['syrup', 'شراب / معلق', 'شراب|معلق|syrup|susp|suspension'],\n  ['suppositories', 'لبوس', 'لبوس|اقماع|قمع|تحميلات?|تحميله|supp|suppositor(?:y|ies)'],\n  ['capsules', 'كبسولات', 'كبسول(?:ه|ات)?|caps?|capsules?'],\n  ['injection', 'حقن', 'حقن(?:ه)?|فيال|امبول(?:ه|ات)?|inj|injections?|vials?|amp(?:oules?)?'],\n  ['drops', 'نقط / قطرة', 'نقط|قطره|drops?'],\n  ['sachets', 'أكياس', 'كيس|اكياس|sachets?'],\n  ['cream', 'كريم', 'كريم|cream'],\n  ['ointment', 'مرهم', 'مرهم|ointment|oint'],\n  ['gel', 'جل', 'جل|جيل|gel'],\n  ['spray', 'بخاخ', 'بخاخ|spray']\n];\n\nfunction formMatch(text, exact = false) {\n  const value = normalize(text);\n  const options = forms.filter(([, , pattern]) => {\n    const regex = exact ? '^(?:' + pattern + ')$' : '(?:^|[^a-z\\\\u0621-\\\\u064A])(?:' + pattern + ')(?=$|[^a-z\\\\u0621-\\\\u064A])';\n    return new RegExp(regex).test(value);\n  });\n  return options.length === 1 ? options[0] : null;\n}\nfunction strength(text) {\n  const match = normalize(text).match(/(?:^|[^\\d.])(\\d+(?:\\.\\d+)?)\\s*(مجم|ملجم|مغ|mg|جم|غم|gm|g)(?![a-z\\u0621-\\u064A])/);\n  if (!match) return null;\n  const grams = /^(جم|غم|gm|g)$/.test(match[2]);\n  return { key: String(Number(match[1]) * (grams ? 1000 : 1)), label: match[1] + (grams ? ' جم' : ' مجم') };\n}\n\nconst incoming = $('Product and Intent Input').first().json.incoming;\nconst raw = incoming.originalMessage;\nconst session = $('Load ChatSessions').first().json;\nconst text = normalize(raw);\nconst awaiting = ['awaiting_attribute','awaiting_choice','awaiting_product_selection','awaiting_confirmation'].includes(session.conversation_state);\nlet pending = [];\ntry { pending = JSON.parse(session.pending_drugs_json || '[]'); } catch {}\nif (((Array.isArray(pending) && pending.length) || session.conversation_state === 'awaiting_quantity') && /^(?:التالي|الصنف التالي|اللي بعده|تخطي الصنف)[.!؟?]*$/u.test(text)) {\n  return [{json:{type:'drug_request',text:raw,skipCurrentProduct:true}}];\n}\nconst cancelCurrent = /^(?:الغاء(?: الصنف)?|الغ(?:ي)? الصنف|احذف الصنف|شيل الصنف|مش (?:محتاج|عايز|عاوز)(?:ه|ها)?(?: الصنف(?: ده)?)?|لا اريد(?:ه|ها| الصنف)?)[.!؟?]*$/u.test(text);\nconst cancelDeferred = /^(?:الغاء|الغي|احذف|شيل|مش (?:محتاج|عايز|عاوز)|لا اريد) (?:كل )?(?:الاصناف الم[ؤو]جله|الم[ؤو]جلات)[.!؟?]*$/u.test(text);\nif (cancelDeferred || (cancelCurrent && ['confirm_web_name','awaiting_attribute','awaiting_choice',\n  'awaiting_product_selection','awaiting_confirmation','awaiting_quantity','awaiting_reply'].includes(session.conversation_state))) {\n  return [{json:{type:'drug_request',text:raw,cancelCurrent,cancelDeferred}}];\n}\nconst confirm = /^(نعم|ايوه|اه|تمام|صح|yes|لا|لاء|no|مش ده)[.!؟?]*$/.test(text);\nconst optionNumber = /^(?:(?:اختيار|رقم)\\s+)?\\d+$/.test(text);\nif (session.conversation_state === 'confirm_web_name' && confirm) {\n  return [{json:{type:'drug_request',text:raw}}];\n}\nconst strengthAnswer = /^\\d+(?:\\.\\d+)?\\s*(مجم|ملجم|مغ|mg|جم|غم|gm|g)$/.test(text);\nconst quantityAnswer = /^(?:عدد\\s*)?[+-]?\\d+(?:[.,]\\d+)?(?:\\s+(?:عبو[هما]|عبوات|علب[هما]|علب|شريط|شرائط|فيال|فيالات|زجاج[هما]|زجاجات|قطعه|قطع))?[.!؟?]*$|^(?:عبوتين|علبتين|شريطين|فيالين|زجاجتين|قطعتين|عبوه واحده|علبه واحده|شريط واحد|فيال واحد|زجاجه واحده|قطعه واحده)[.!؟?]*$/u.test(text);\nlet storedUnitOptions = [];\ntry {\n  const candidates = JSON.parse(session.candidates_json || '[]');\n  storedUnitOptions = Array.isArray(candidates) ? candidates.flatMap(row=>row?.catalogueUnits || []) : [];\n} catch {}\nconst unitLabelAnswer = storedUnitOptions.some(unit=>normalize(unit.label) === text);\nconst commonUnitAnswer = /^(?:عبوه|علبه|علب|شريط|شرائط|زجاجه|فيال|قطعه|قرص|كبسوله|كيس|امبول|قرصين|كبسولتين|كيسين)[.!؟?]*$/u.test(text);\nconst catalogQuantity = /^\\d+\\s+[\\p{L}\\p{M}][\\p{L}\\p{M}\\s-]{0,49}[.!؟?]*$/u.test(text);\nif (session.conversation_state === 'awaiting_quantity' &&\n    (quantityAnswer || optionNumber || confirm || unitLabelAnswer || commonUnitAnswer || catalogQuantity || /^وحده\\s+/u.test(text))) {\n  return [{json:{type:'drug_request',text:raw}}];\n}\nif (awaiting && (optionNumber || formMatch(text, true) || strengthAnswer || (session.conversation_state === 'awaiting_confirmation' && confirm))) {\n  return [{json:{type:'drug_request',text:raw}}];\n}\n// Use the fast path only for purchase requests with a unit for every item.\nconst purchase = text.match(/^(?:(?:لو سمحت|من فضلك)\\s+)?(?:انا\\s+)?(?:عايز|عاوز|عايزه|عاوزه|اريد|محتاج|محتاجه|هات|جيب|اديني|اطلب)\\s+(.+)$/u);\nif (purchase && !/[؟?]/u.test(text)) {\n  const deliveryTail = /(?:[\\s،,]+)و\\s*(?:(?:ابعت(?:هم|هالي|هما|ه|ها)?|ابعث(?:هم|ه|ها)?|ارسل(?:هم|ه|ها)?|وصل(?:هم|ه|ها)?)(?:\\s+(?:لي|لحد البيت|على البيت))?(?:\\s+(?:بسرعه|سريع|حالا|دلوقتي|في اسرع وقت|عاجل))?(?:\\s+(?:لو سمحت|من فضلك))?|(?:دليفري|ديلفري|توصيل)(?:\\s+بسرعه)?)\\s*[.!،,]*$/u;\n  const deliveryRequested = deliveryTail.test(purchase[1]);\n  const productText = purchase[1].replace(deliveryTail,'').replace(/[!.،,]+$/u,'').trim();\n  const unitWords = [\n    {pattern:'شريط|شرائط|شرايط|strip|strips|blister|blisters',label:'شريط'},\n    {pattern:'ازازه|زجاجه|قنينه|ازازات|زجاجات|قناني|bottle|bottles',label:'زجاجة'},\n    {pattern:'علبه|علب|عبوه|عبوات|box|boxes|pack|packs',label:'عبوة'},\n    {pattern:'فيال|فيالات|vial|vials',label:'فيال'}\n  ];\n  const unitKeys = unitWords.map(row=>row.pattern).join('|');\n  const itemStart = new RegExp('^(?:(\\\\d{1,4})\\\\s+)?('+unitKeys+')\\\\s+(.+)$','u');\n  const conjunction = new RegExp('\\\\s+و\\\\s*(?=(?:\\\\d{1,4}\\\\s+)?(?:'+unitKeys+')\\\\s)|[،,؛;]+','u');\n  const phrases = productText.split(conjunction).map(value=>value.trim());\n  const blocked = /(?:^|\\s)(?:هل|ينفع|بكام|سعر|ليه|اعراض|جرعه|عندي|عندها|عنده|حامل|بديل|مضاد|مسكن|غير|بدون|مش|ابعت\\p{L}*|ابعث\\p{L}*|ارسل\\p{L}*|وصل\\p{L}*|بسرعه|عاجل|دلوقتي|الغ\\p{L}*|راجع|بعد|او)(?=$|\\s)/u;\n  const parsed = phrases.map(phrase=>{\n    const match = phrase.match(itemStart);\n    if (!match) return null;\n    const [,count,word,rest] = match;\n    const unit = unitWords.find(row=>new RegExp('^(?:'+row.pattern+')$','u').test(word))?.label;\n    const qty = count ? Number(count) : 1;\n    if (!unit || qty<1 || blocked.test(rest) || /(?:^|\\s)و(?:\\s+|(?=\\p{L}))/u.test(rest)) return null;\n    const form = formMatch(rest);\n    const power = strength(rest);\n    // A bare number may be a brand suffix. Leave it to the existing classifier.\n    let name = rest;\n    if (power) name = name.replace(/(?:^|\\s)\\d+(?:\\.\\d+)?\\s*(?:مجم|ملجم|مغ|mg|جم|غم|gm|g)(?=$|\\s)/u,' ');\n    if (form) name = name.replace(new RegExp('(?:^|\\\\s)(?:'+form[2]+')(?=$|\\\\s)','gu'),' ');\n    name = name.replace(/\\s+/g,' ').trim();\n    if (!/^\\p{L}[\\p{L}\\p{M}-]*(?: [\\p{L}\\p{M}-]+){0,2}$/u.test(name)) return null;\n    return {product_name:name,dosage_form:form?.[1] || null,strength:power?.label || null,\n      package_size:unit,quantity:qty,requestedQuantity:{quantity:qty,quantity_unit:unit}};\n  });\n  if ((phrases.length>1 || deliveryRequested) && phrases.length<=6 && parsed.every(Boolean)) {\n    return [{json:{type:'drug_request',text:raw,products:parsed,\n      ...(deliveryRequested ? {scopeNotices:'بعد تأكيد الأصناف، اكتب «دليفري» علشان نكمّل بيانات التوصيل.'} : {})}}];\n  }\n}\n\nreturn [{json:{...$input.first().json,callIntentModel:true}}];"
+      },
+      "id": "1574c12a-f8ce-4ce2-9e18-58ebba7f040e",
+      "name": "Resolve Known Customer Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2800,
+        1584
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d75f2c65-de60-593e-b255-e581d3a2af2a",
+              "leftValue": "={{ $json.callIntentModel === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2d27cca5-d777-4f0d-ae41-c19c7b7975a5",
+      "name": "Needs Intent Model?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3024,
+        1584
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c8435b31-1154-44d3-97c4-20235359c671",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e55fe061-b711-4368-8fe5-ebbf12e81732",
+      "name": "Capture handled error - AI Agent - Route and Answer",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3600,
+        1600
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'05', @stage=N'AI Agent - Route and Answer', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "0358e61d-4fad-4462-88e1-9a68a71a3125",
+      "name": "Record handled error - AI Agent - Route and Answer",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3824,
+        1680
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "AI Agent - Route and Answer": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - AI Agent - Route and Answer",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Parse Agent JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Agent JSON": {
+      "main": [
+        [
+          {
+            "node": "Pharmacy Policy Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route1": {
+      "main": [
+        [
+          {
+            "node": "Return Product or General Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Product Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Classified Medical Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent - Route and Answer",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry Current Product Search?": {
+      "main": [
+        [
+          {
+            "node": "Read Previous Search Details",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancel Deferred Product Button?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Previous Search Details": {
+      "main": [
+        [
+          {
+            "node": "Previous Search Available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Previous Search Available?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Product Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Product or General Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Product Input": {
+      "main": [
+        [
+          {
+            "node": "Call Product Selection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Deferred Product Button?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Deferred Product Cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resolve Known Customer Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deferred Cancellation Still Active?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Product Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Product or General Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Deferred Product Cancellation": {
+      "main": [
+        [
+          {
+            "node": "Deferred Cancellation Still Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pharmacy Policy Needed?": {
+      "main": [
+        [
+          {
+            "node": "Call Customer Policy (07)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product and Intent Input": {
+      "main": [
+        [
+          {
+            "node": "Product Input Already Has Session?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Input Already Has Session?": {
+      "main": [
+        [
+          {
+            "node": "Read Routed Product Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load ChatSessions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load ChatSessions": {
+      "main": [
+        [
+          {
+            "node": "Product Continuation Mode?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Continuation Mode?": {
+      "main": [
+        [
+          {
+            "node": "Read Routed Product Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retry Current Product Search?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Routed Product Request": {
+      "main": [
+        [
+          {
+            "node": "Prepare Product Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Customer Policy (07)": {
+      "main": [
+        [
+          {
+            "node": "Route1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Product Selection": {
+      "main": [
+        [
+          {
+            "node": "Return Product or General Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Known Customer Input": {
+      "main": [
+        [
+          {
+            "node": "Needs Intent Model?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Intent Model?": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Route and Answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pharmacy Policy Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - AI Agent - Route and Answer": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - AI Agent - Route and Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "160d1846-e706-43d8-ab3d-431fceef7085",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "564gmb9XYZXhpdko",
+  "tags": []
+}

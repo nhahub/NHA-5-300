@@ -1,0 +1,1636 @@
+{
+  "name": "15 - Staff and Suppliers - Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "709e1d8b-f27e-44fd-97dc-d63cf06a59c7",
+      "name": "Staff and Supplier Telegram Updates",
+      "webhookId": "f82982db-d12c-4011-94d2-9e85de288ed1",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        608,
+        976
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const update = $input.first().json;\nconst cb = update.callback_query;\nconst msg = cb?.message ?? update.message;\nconst from = cb?.from ?? msg?.from;\nconst actor = String(from?.id ?? '');\nif (msg?.chat?.type !== 'private' || actor !== String(msg?.chat?.id) || from?.is_bot ||\n    !/^[1-9]\\d{0,15}$/.test(actor)) return [];\n\nconst callbackId = String(cb?.id ?? '');\nconst messageId = String(msg.message_id ?? '');\nif (!/^[1-9]\\d{0,15}$/.test(messageId)) return [];\nconst idPattern = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';\nconst uuid = new RegExp('^' + idPattern + '$','i');\nconst simple = new Set(['orders','couriers','invoices','suppliers','purchases','rep_register']);\nconst telegramName = [from?.first_name,from?.last_name].filter(value => typeof value === 'string')\n  .join(' ').replace(/[\\u0000-\\u001f]/g,' ').trim().slice(0,150);\nconst out = (action, extra={}) => [{json:{actor,messageId,callbackId,action,telegramName,...extra}}];\nif (cb) {\n  const data = String(cb.data ?? '').split(':');\n  if (/^(?:reg_|employee_|registrations$)/.test(data[0])) return out('desktop_only');\n  if (data.length === 1 && simple.has(data[0])) return out(data[0]);\n  if (data.length === 2 && ['order','send','cancel'].includes(data[0]) && uuid.test(data[1]))\n    return out(data[0],{ref:data[1]});\n  return out('menu');\n}\nconst text = String(msg.text ?? msg.caption ?? '').trim();\nif (/^ت[اأ]كيد التسجيل(?:\\s|$)/u.test(text)) return out('desktop_only');\n\nconst command = text.match(/^\\/([a-z_]+)(?:@[a-z0-9_]+)?(?=\\s|$)\\s*/i);\nif (command) {\n  const name = command[1].toLowerCase();\n  const rest = text.slice(command[0].length).trim();\n  if (simple.has(name) && !rest) return out(name);\n  if (['start','help','id'].includes(name)) return out(name === 'id' ? 'id' : 'menu');\n  if (name === 'order' && uuid.test(rest)) return out('order',{ref:rest});\n  if (/^(?:register|registrations|link_staff|confirm_registration|add_courier|assign|invoice|employee(?:_.*)?)$/i.test(name))\n    return out('desktop_only');\n  if (name === 'buy') {\n    const match = /^([A-Za-z0-9_-]{1,24})\\s*\\|\\s*([\\s\\S]+)$/.exec(rest);\n    return match ? out('draft',{code:match[1],body:match[2]}) : out('menu');\n  }\n  return out('menu');\n}\nconst photo = msg.photo?.at?.(-1)?.file_id;\nconst doc = msg.document?.file_id;\nconst fileId = doc ?? photo;\nreturn out('incoming',{body:text,media:doc ? 'document' : photo ? 'photo' : null,\n  fileId:typeof fileId === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(fileId) ? fileId : null});\n"
+      },
+      "id": "83893555-fc28-4448-97cc-f8cadc8a968c",
+      "name": "Read Staff or Supplier Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1c12f4aa-b54c-46fb-8cb2-d11e8c8f5c12",
+              "leftValue": "={{ Boolean($json.callbackId) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "79ff14ee-6075-4c48-bdaa-0fe9191342d2",
+      "name": "Button Press?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1056,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $json.callbackId }}",
+        "additionalFields": {}
+      },
+      "id": "ce159f50-abb1-4779-b3e0-76f917f5fafc",
+      "name": "Acknowledge Staff Button",
+      "webhookId": "a74f3589-7e05-4b66-ad5a-30b495988688",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1280,
+        976
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyStaffTelegram\n  @actor={{ $('Read Staff or Supplier Update').first().json.actor ?? 'NULL' }}, @action={{ (() => { const value = $('Read Staff or Supplier Update').first().json.action; return value == null ? 'NULL' : \"'\" + String(value).replace(/'/g,\"''\") + \"'\"; })() }}, @message_id={{ $('Read Staff or Supplier Update').first().json.messageId ?? 'NULL' }},\n  @ref={{ (() => { const value = $('Read Staff or Supplier Update').first().json.ref; return value == null ? 'NULL' : \"'\" + String(value).replace(/'/g,\"''\") + \"'\"; })() }}, @code={{ (() => { const value = $('Read Staff or Supplier Update').first().json.code; return value == null ? 'NULL' : \"N'\" + String(value).replace(/'/g,\"''\") + \"'\"; })() }}, @body={{ (() => { const value = $('Read Staff or Supplier Update').first().json.body; return value == null ? 'NULL' : \"N'\" + String(value).replace(/'/g,\"''\") + \"'\"; })() }},\n  @media={{ (() => { const value = $('Read Staff or Supplier Update').first().json.media; return value == null ? 'NULL' : \"'\" + String(value).replace(/'/g,\"''\") + \"'\"; })() }}, @file_id={{ (() => { const value = $('Read Staff or Supplier Update').first().json.fileId; return value == null ? 'NULL' : \"'\" + String(value).replace(/'/g,\"''\") + \"'\"; })() }}, @invoice={{ $('Read Staff or Supplier Update').first().json.invoice ?? 'NULL' }}, @procurement=1,\n  @supplier_intake=1,\n  @telegram_name={{ (() => { const value = $('Read Staff or Supplier Update').first().json.telegramName; return value ? \"N'\" + String(value).replace(/'/g,\"''\") + \"'\" : 'NULL'; })() }};",
+        "options": {}
+      },
+      "id": "324e6427-35bd-40aa-b26a-919a0b32ba25",
+      "name": "SQL - Staff Commands",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        1504,
+        976
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Read Staff or Supplier Update').first().json;\nconst rows = $input.all().map(item=>item.json);\nconst row = rows[0] ?? {};\nconst escapeHtml = s=>String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst button = (text,callback_data)=>({text,additionalFields:{callback_data}});\nconst menu = [\n  [button('طلبات العملاء','orders'),button('المندوبون','couriers'),button('الفواتير المعلقة','invoices')],\n  [button('الشركات والفروع','suppliers'),button('طلبات الشراء','purchases')]\n];\nconst result=(text,buttons=menu)=>[{json:{chatId:input.actor,text:escapeHtml(text),buttons:{rows:buttons.map(b=>({row:{buttons:b}}))}}}];\nconst names={\n  Started:'طلب جديد',Assigned:'تم الترشيح',ReadyForDelivery:'جاهز للاستلام',OnTheWay:'في الطريق',\n  Completed:'أُقفل الطلب',Cancelled:'ملغي',Accepted:'قبل المندوب',Rejected:'رفض المندوب',\n  Offered:'بانتظار المندوب',Delivered:'تم التسليم',Returning:'ارتجاع إلى الصيدلية',\n  Draft:'مسودة',Queued:'بانتظار الإرسال',Sent:'تم الإرسال'\n};\nconst label = s=>names[s] ?? s ?? '';\nconst brief = s=>String(s ?? '').slice(0,8).toUpperCase();\nif (input.action==='id') return result('معرف حسابك على تيليجرام\\n' + input.actor,[]);\nif (row.result==='shift_required') return result('تصريح استخدام بوت العاملين غير فعّال أو انتهت مدته. سجّل دخولك في برنامج الصيدلية لفتحه.',[]);\nconst representativeDetails = 'ابعت البيانات بالترتيب، كل معلومة في سطر:\\nاسم المندوب\\nاسم الشركة\\nرقم الموبايل\\nملاحظات (اختياري)';\nif (row.result==='rep_offer') return result('هل تريد التسجيل كمندوب شركة؟',[[button('التسجيل كمندوب شركة','rep_register')]]);\nif (row.result==='rep_details') return result(representativeDetails,[]);\nif (row.result==='rep_invalid') return result('راجع البيانات ورقم التليفون واكتب البيانات المطلوبة.\\n\\n'+representativeDetails,[]);\nif (row.result==='rep_pending' || row.result==='rep_submitted')\n  return result('طلب تسجيلك كمندوب شركة اتسجّل وهو بانتظار مراجعة مدير الصيدلية.',[]);\nif (row.result==='rep_rejected') return result('طلب التسجيل لم يُقبل. تقدر تتواصل مع الصيدلية لو محتاج تستفسر.',[]);\nif (input.action==='desktop_only') return result('التسجيل والتحضير وربط الفواتير يتم من برنامج الصيدلية على الكمبيوتر.',[]);\nif (row.result==='unauthorized') return result('حسابك غير مسجل. اربط حسابك من برنامج الصيدلية. تقدر تجيب معرّف تيليجرام من /id.',[]);\nif (row.formatNeeded) return result('ابعت كل صنف في سطر باسم الصنف والتركيز والعبوة أو الكود، بحد أقصى 80 صنف في الرسالة.',[]);\nif (row.lookup_failed || (row.error && input.action==='incoming' && !input.media)) return result(\n  'تعذر إكمال مراجعة القائمة. ابعتها مرة تانية أو تواصل مع الصيدلية.',[]);\nif (row.result==='restock_saved') {\n  const lines=['تمت مراجعة قائمة الأصناف المتوفرة.'];\n  if (Number(row.ordered_count) > 0) lines.push('هيوصلك طلب الشراء بالكميات المطلوبة.');\n  else lines.push('مفيش كميات مطلوبة من المطابقات المؤكدة.');\n  if (Number(row.review_count) > 0) lines.push('فيه '+row.review_count+' صنف محتاج مراجعة الصيدلية.');\n  return result(lines.join('\\n'),[]);\n}\nif (row.result==='supplier_menu') return result('ابعت كل صنف متوفر في سطر بالاسم والتركيز والعبوة أو الكود. الصور والملفات هتروح لمسؤول الصيدلية للمراجعة.',[]);\nif (row.result==='supplier_saved') return result('تم تسجيل رسالة فرعك وإضافتها لقائمة رسائل الصيدلية.',[]);\nif (row.error || row.message && !row.result && !row.order_id) return result('تعذّر تنفيذ العملية. راجع حالة الطلب والبيانات أو حاول مرة أخرى.',[]);\nif (row.result==='order_row') {\n  const keyboard=rows.filter(r=>r.order_id).map(r=>[button(\n    brief(r.order_id)+' | '+label(r.status)+(r.decision ? ' | '+label(r.decision) : ''),'order:'+r.order_id)]);\n  return result('أحدث طلبات العملاء المفتوحة. اختار طلب علشان تشوف تفاصيله.',[...keyboard,...menu]);\n}\nif (row.result==='order_detail') {\n  let items=[];\n  try { items=JSON.parse(row.items_json || '[]'); } catch {}\n  const lines=[\n    'رقم الطلب: '+row.order_id,'الحالة: '+label(row.status),\n    row.decision && 'قرار المندوب: '+label(row.decision),\n    row.courier_emp_name && 'المندوب: '+row.courier_emp_name,\n    row.customer_name && 'الاسم: '+row.customer_name,\n    row.delivery_phone && 'التليفون: '+row.delivery_phone,\n    row.delivery_address && 'العنوان: '+row.delivery_address,\n    row.pending_invoice_key && 'الفاتورة المعلقة: '+row.pending_invoice_key,\n    row.match_issue && 'الفاتورة تحتاج مراجعة: '+row.match_issue,\n    ...(Array.isArray(items) ? items.slice(0,16).filter(Boolean).map(i=>String(i.product_name ?? '').slice(0,90)+' × '+i.quantity+' '+i.quantity_unit) : []),\n    'التحضير وربط الفاتورة من برنامج الصيدلية.'\n  ];\n  return result(lines.filter(Boolean).join('\\n'));\n}\nif (row.result==='courier_row') return result('المندوبون المسجلون\\n'+rows.map(r=>String(r.emp_code).slice(0,100)+' | '+String(r.emp_name_ar).slice(0,45)).join('\\n'));\nif (row.result==='invoice_row') return result('الفواتير المعلقة المتاحة\\n'+rows.map(r=>\n  r.invoice_key+' | العميل '+r.customer_id+' | عدد الأصناف '+r.product_number+' | صافي '+r.total_bill_net).join('\\n'));\nif (row.result==='supplier_row') return result('الشركات والفروع\\n'+rows.map(r=>r.supplier_code+' | '+\n  String(r.company_name).slice(0,45)+' | '+String(r.branch_name).slice(0,45)).join('\\n')+\n  '\\n\\nلطلب شراء: /buy كود_الفرع | اكتب الأصناف والكميات');\nif (row.result==='purchase_row') return result('أحدث طلبات الشراء\\n'+rows.map(r=>\n  brief(r.request_id)+' | '+String(r.company_name).slice(0,45)+' | '+String(r.branch_name).slice(0,45)+' | '+label(r.status)).join('\\n'));\nif (row.result==='supplier_missing') return result('كود فرع الشركة غير مسجل أو غير مفعّل.');\nif (row.result==='invalid_body') return result('اكتب الأصناف والكميات في رسالة لا تتجاوز 2000 حرف.');\nif (row.result==='draft' && row.status==='Draft') return result(\n  'راجع طلب الشراء لفرع '+row.company_name+' | '+row.branch_name+'\\n\\n'+row.body,\n  [[button('تأكيد الإرسال','send:'+row.request_id),button('إلغاء المسودة','cancel:'+row.request_id)],...menu]);\nif (['draft','purchase_state'].includes(row.result)) return result(row.status==='Missing'\n  ? 'المسودة غير متاحة للحساب الحالي أو فرع الشركة غير مفعّل.'\n  : 'حالة طلب الشراء '+brief(row.request_id)+': '+label(row.status));\nif (!row.result && ['orders','order','couriers','invoices','suppliers','purchases'].includes(input.action))\n  return result('مفيش نتائج متاحة دلوقتي.');\nreturn result('اختار خدمة من القائمة.\\nلطلب شراء: /buy كود_الفرع | الأصناف والكميات');\n"
+      },
+      "id": "5f943523-9ca1-4210-8f59-c042b89d0c82",
+      "name": "Build Staff or Supplier Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3072,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "={{ $json.buttons.rows.length ? 'inlineKeyboard' : 'none' }}",
+        "forceReply": {},
+        "replyKeyboardOptions": {},
+        "replyKeyboardRemove": {},
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "9874253c-fe19-4e5e-9247-e3c2922c5978",
+      "name": "Send Staff or Supplier Reply",
+      "webhookId": "28ac41e4-ff37-424d-a22a-f2fadb202f46",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3296,
+        1024
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "b51b22bc-c2cb-46ef-9469-50389cad53de",
+      "name": "Check Delivery and Supplier Queues",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        2848,
+        1696
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyStaffTelegramQueue @action='claim_customer';",
+        "options": {}
+      },
+      "id": "db53810d-58af-4eca-9f30-f7f8057ff43e",
+      "name": "SQL - Claim Customer Notice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3072,
+        1552
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyStaffTelegramQueue @action='claim';",
+        "options": {}
+      },
+      "id": "25e5cf69-0a20-4099-931b-ed44b7fcddb0",
+      "name": "SQL - Claim Staff Notices",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3072,
+        1792
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows=$input.all().map(item=>item.json);\nconst html=s=>String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst slice=(s,start,end)=>{\n  s=String(s ?? '');\n  const edge=index=>index && /[\\uD800-\\uDBFF]/.test(s[index-1] ?? '') ? index-1 : index;\n  return s.slice(edge(start),end===undefined ? undefined : edge(end));\n};\nreturn rows.flatMap((r,index)=>{\n  if (!r.lease_token || !r.chat_id) return [];\n  let text, delivery='staff_text';\n  if (r.kind==='purchase') {\n    text='طلب شراء من صيدلية حنه\\nالمرجع: '+r.request_id+'\\nالفرع: '+r.company_name+' | '+r.branch_name+'\\n\\n'+r.body;\n  } else if (r.kind==='supplier') {\n    const head='رسالة من '+r.company_name+' | '+r.branch_name+'\\nالمرجع: '+r.inbox_id;\n    const cut=r.media_kind ? 500 : 3200;\n    if (Number(r.part)===2) text=head+' (تكملة)\\n\\n'+slice(r.body,cut);\n    else {\n      text=head+'\\n\\n'+slice(r.body,0,cut);\n      if (['photo','document'].includes(r.media_kind) && r.file_id) delivery=r.media_kind;\n    }\n  } else if (r.kind) {\n    text=r.event_text;\n    if (r.kind==='courier') delivery='courier';\n  } else {\n    let items=[];\n    try { items=JSON.parse(r.items_json || '[]'); } catch {}\n    text=[\n      Number(r.notice_revision)>1 ? 'تحديث طلب دليفري' : 'طلب دليفري وارد من بوت العملاء',\n      'رقم الطلب: '+r.order_id,\n      'الاسم: '+(r.customer_name || 'غير متاح'),\n      'التليفون: '+(r.delivery_phone || 'بانتظار العميل'),\n      'العنوان: '+(r.delivery_address || 'بانتظار العميل'),\n      ...(Array.isArray(items) ? items.slice(0,16).filter(Boolean)\n        .map(i=>slice(i.product_name,0,90)+' × '+i.quantity+' '+i.quantity_unit) : []),\n      'لعرض الطلب: /order '+r.order_id\n    ].join('\\n');\n  }\n  return [{json:{...r,chat_id:String(r.chat_id),text:html(text),delivery},pairedItem:{item:index}}];\n});\n"
+      },
+      "id": "12331e61-cefc-439e-94f1-18dde1de4cbd",
+      "name": "Prepare Outbound Notices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3296,
+        1504
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "12ddc05b-db61-4ee8-b2e3-0b5243cc4b5a",
+                    "leftValue": "={{ $json.delivery }}",
+                    "rightValue": "staff_text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "staff_text"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "96f7b958-e342-4119-998e-7bc2d0c5108f",
+                    "leftValue": "={{ $json.delivery }}",
+                    "rightValue": "document",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "document"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b0365a1f-c3cb-4012-a670-ff2d9de5ddb4",
+                    "leftValue": "={{ $json.delivery }}",
+                    "rightValue": "photo",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "photo"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b2d5f704-1ee4-4d4c-bee5-0ac0f45181c2",
+                    "leftValue": "={{ $json.delivery }}",
+                    "rightValue": "courier",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "courier"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b44f5d54-a659-4bb8-a1b9-cdb35e41a950",
+      "name": "Route Outbound Notice",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3520,
+        1472
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "11abdc18-0841-4c0e-9822-d85890efe13c",
+      "name": "Send Staff Text Notice",
+      "webhookId": "9f91f719-d4ed-4eca-844c-c2ae7d32e32a",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3744,
+        1216
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $json.chat_id }}",
+        "file": "={{ $json.file_id }}",
+        "additionalFields": {
+          "caption": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "d92bcb09-40c3-4a8b-bcc1-63085dfc81d5",
+      "name": "Send Supplier Document to Staff",
+      "webhookId": "809702be-d3fe-4906-8a11-2509e89b1cb4",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3744,
+        1408
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "sendPhoto",
+        "chatId": "={{ $json.chat_id }}",
+        "file": "={{ $json.file_id }}",
+        "additionalFields": {
+          "caption": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "7bd70a75-8ce7-4369-9d17-85c98fc7eedb",
+      "name": "Send Supplier Photo to Staff",
+      "webhookId": "373c077a-1f4a-48dc-b5db-c283897530b7",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3744,
+        1648
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "81ef23ee-1546-4266-bd4a-aabfa51adaec",
+      "name": "Send Courier Assignment Notice",
+      "webhookId": "d64551fd-f9aa-4b95-9d65-a8dd0ca77ca5",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3744,
+        2080
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\n  const entry = $('Prepare Outbound Notices').item.json;\n  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;\n  const lease = String(entry.lease_token);\n  if (!uuid.test(lease)) return 'SELECT 0 AS acknowledged;';\n  if (entry.queue_id && /^[1-9][0-9]{0,18}$/.test(String(entry.queue_id))) {\n    return \"EXEC [workflow].[dbo].PharmacyStaffTelegramQueue @action='ack', @queue_id=\" + entry.queue_id + \", @lease='\" + lease + \"';\";\n  }\n  const orderId = String(entry.order_id);\n  if (!entry.kind && uuid.test(orderId)) {\n    return \"EXEC [workflow].[dbo].PharmacyStaffTelegramQueue @action='ack_customer', @order_id='\" + orderId + \"', @lease='\" + lease + \"';\";\n  }\n  return 'SELECT 0 AS acknowledged;';\n})() }}",
+        "options": {}
+      },
+      "id": "f0622ac3-45f3-4f3d-9a7b-d7dd9f0822e8",
+      "name": "SQL - Acknowledge Sent Notice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3968,
+        1552
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='staff',@direction='I',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst update=$json;\nconst callback=update.callback_query;\nconst msg=callback?.message || update.edited_message || update.message;\nconst actor=callback?.from || msg?.from;\nif (!msg?.chat?.id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,audio:msg.audio,\n  video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=callback ? 'callback' : msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nconst meta=callback ? {callback_id:callback.id} :\n  {location:msg.location || msg.venue, contact:msg.contact,\n   file_name:media?.[1]?.file_name,reply_to:msg.reply_to_message?.message_id};\nreturn audit(kind,msg.chat.id,msg.message_id,update.update_id,actor?.id,\n callback ? callback.data : msg.text ?? msg.caption,media?.[1]?.file_id,meta);\n})() }}",
+        "options": {}
+      },
+      "id": "6a30811a-6181-4343-a87f-ec858fa5a95d",
+      "name": "Log - Staff and Supplier Telegram Updates",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        832,
+        1168
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='staff',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "b0de596b-d893-41c2-a6a0-312feb3df61d",
+      "name": "Log - Send Staff or Supplier Reply",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3520,
+        1024
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='staff',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "c05c67fa-c829-4458-ade3-3851c4e1d5dc",
+      "name": "Log - Send Staff Text Notice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3968,
+        1168
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='staff',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "ffa437fb-2b57-4ffa-bc8b-4e81796f0141",
+      "name": "Log - Send Supplier Document to Staff",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3968,
+        1744
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='staff',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "b368244e-aec7-4d0b-8a32-082d9f37d174",
+      "name": "Log - Send Supplier Photo to Staff",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3968,
+        1936
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "49204606-a51d-4fab-bfa3-4cd56a4cabe1",
+      "name": "Log - Send Courier Assignment Notice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3968,
+        2128
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.result === 'supplier_saved' && Boolean($json.inbox_id) && !$('Read Staff or Supplier Update').first().json.media }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "681c70e2-0b53-4a99-8bce-22a9aa9a7d10",
+      "name": "Supplier Catalogue Message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1728,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Read Staff or Supplier Update').first().json;\nconst saved = $input.first().json;\nconst parts = String(incoming.body || '').split(/[\\n;؛،]+/u).map(line => line.trim()\n  .replace(/^[-*•]+\\s*/u, '').replace(/^[0-9٠-٩۰-۹]+[.)-]\\s+/u, '').trim())\n  .filter(line => line && !/^(?:الاصناف|الأصناف|الاصناف المتوفرة|الأصناف المتوفرة|المتوفر(?: اليوم)?|السلام عليكم|available(?: today)?)[\\s:]*$/iu.test(line));\nif (!parts.length || parts.length > 80 || parts.some(line => line.length > 180 || /https?:\\/\\//i.test(line)))\n  return [{json:{formatNeeded:true}}];\n\nreturn [...new Set(parts)].map((originalName, index) => ({json:{\n  supplierLookup:true, seq:index+1, originalName, inboxId:String(saved.inbox_id)\n}}));\n"
+      },
+      "id": "3de018bc-303f-470e-be52-f285f4039436",
+      "name": "Split Supplier Products",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1952,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.formatNeeded === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c25eaa95-f94c-4b53-9e86-dfd5b3f0ceb0",
+      "name": "Supplier List Needs Formatting?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2176,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "fc55f994-2110-4339-9d0a-a21016794275",
+      "name": "Loop Supplier Products",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2400,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "0dbg7mOCpbdoXEmQ",
+          "cachedResultName": "09 - Customers - Product Search and Selection"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "e46fd133-8a0f-4941-9c0b-7d5d860e1f38",
+      "name": "Call Catalogue Lookup (09)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "alwaysOutputData": true,
+      "position": [
+        2624,
+        1072
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Select 09 - Customers - Product Search and Selection after import. The supplier mode does not write to customer sessions."
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputs = $('Split Supplier Products').all().map(item => item.json);\nconst resolved = $input.all().map(item => item.json);\nconst original = $('Read Staff or Supplier Update').first().json;\nconst map = new Map(resolved.map(item => [item.seq, item]));\nconst uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;\nconst inbox = inputs[0]?.inboxId;\nif (!uuid.test(inbox) || !/^[1-9][0-9]{0,15}$/.test(original.actor) ||\n    map.size > inputs.length)\n  return [{json:{error:'incomplete_lookup'}}];\n\nconst xml = value => String(value ?? '').replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\ufffe\\uffff]/gu,'')\n  .replace(/&/g,'&amp;').replace(/\"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst rows = inputs.map(item => {\n  const matched = map.get(item.seq);\n  const result = matched?.originalName === item.originalName ? matched :\n    {productId:0,note:'البحث تعذر لهذا السطر ويحتاج مراجعة قبل الطلب.'};\n  const id = Number.isSafeInteger(result.productId) && result.productId > 0 ? result.productId : 0;\n  return '<item seq=\"' + item.seq + '\" id=\"' + id + '\" name=\"' + xml(item.originalName) +\n    '\" note=\"' + xml(String(result.note || '').slice(0,400)) + '\"/>';\n});\nreturn [{json:{inbox,actor:original.actor,linesXml:'<items>'+rows.join('')+'</items>'}}];\n"
+      },
+      "id": "782ecb07-749f-4d50-be8c-3d1161c6a823",
+      "name": "Prepare Restock Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2624,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ $json.error ? 'SELECT 1 AS lookup_failed;' :\n  \"EXEC [workflow].[dbo].PharmacyRestockFromSupplier @inbox='\" + $json.inbox + \"', @actor=\" +\n  $json.actor + \", @lines=N'\" + $json.linesXml.replace(/'/g,\"''\") + \"';\" }}",
+        "options": {}
+      },
+      "id": "cc48b420-35cc-4305-9d49-459ac02f7aaa",
+      "name": "SQL - Apply Supplier Availability",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        2848,
+        880
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String($json.restock_batch)) ?\n  \"EXEC [workflow].[dbo].PharmacyRestockDispatch @action='claim', @batch='\" + $json.restock_batch + \"';\" :\n  'SELECT 0 AS skipped;' }}",
+        "options": {}
+      },
+      "id": "7a39ea11-9e70-4b8b-ad9b-7732a2596906",
+      "name": "SQL - Claim This Restock",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3072,
+        688
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyRestockDispatch @action='claim';",
+        "options": {}
+      },
+      "id": "b29b2c20-7164-41d8-afc1-041711c32bdc",
+      "name": "SQL - Claim Restock Notices",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3072,
+        2080
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().flatMap((item,index) => {\n  const row = item.json;\n  if (!row.lease || !row.chat_id || !row.body) return [];\n  const text = String(row.body).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n  return [{json:{...row,text},pairedItem:{item:index}}];\n});"
+      },
+      "id": "c62ef9c1-8264-45d8-9f17-660096481b08",
+      "name": "Prepare Restock Notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3296,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "7cb23f47-a52e-4783-b9dc-7314fb787491",
+      "name": "Send Restock to Supplier",
+      "webhookId": "4366c0b7-d5da-41fb-b5a6-ea880c69e6ab",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3520,
+        640
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\n  const entry = $('Prepare Restock Notice').item.json;\n  const msg = $json.result || $json.body?.result || $json;\n  const id = String(entry.notice_id);\n  const lease = String(entry.lease);\n  if (!msg.message_id || String(msg.chat?.id) !== String(entry.chat_id) ||\n      !/^[1-9][0-9]{0,18}$/.test(id) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(lease))\n    return 'SELECT 0 AS acknowledged;';\n  return \"EXEC [workflow].[dbo].PharmacyRestockDispatch @action='ack', @notice=\" + id + \", @lease='\" + lease + \"';\";\n})() }}",
+        "options": {}
+      },
+      "id": "b8b84c26-8f5a-4f5b-b62e-049aa612e327",
+      "name": "SQL - Ack Restock Notice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3744,
+        544
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='staff',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "59a59e81-3b84-4d6f-be50-076272ab6a34",
+      "name": "Log - Send Restock to Supplier",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3744,
+        736
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (()=>{const value=$json.error || $json;const msg=String(value?.message || value?.description || value);const status=msg.match(/\\b(?:400|401|403|408|429|500|502|503|504)\\b/u)?.[0] || 'FAILED';return \"EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'15',@stage=N'SQL - Claim Staff Notices',@code=N'\"+status+\"';\";})() }}",
+        "options": {}
+      },
+      "id": "1f7c8540-327a-4372-a64c-63ad80b86e33",
+      "name": "Record Failure - SQL - Claim Staff Notices",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3296,
+        1888
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (()=>{const value=$json.error || $json;const msg=String(value?.message || value?.description || value);const status=msg.match(/\\b(?:400|401|403|408|429|500|502|503|504)\\b/u)?.[0] || 'FAILED';return \"EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'15',@stage=N'SQL - Claim Customer Notice',@code=N'\"+status+\"';\";})() }}",
+        "options": {}
+      },
+      "id": "c7cf01b7-770f-45c9-9067-c3511d0e85f4",
+      "name": "Record Failure - SQL - Claim Customer Notice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3296,
+        1696
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (()=>{const value=$json.error || $json;const msg=String(value?.message || value?.description || value);const status=msg.match(/\\b(?:400|401|403|408|429|500|502|503|504)\\b/u)?.[0] || 'FAILED';return \"EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'15',@stage=N'SQL - Claim Restock Notices',@code=N'\"+status+\"';\";})() }}",
+        "options": {}
+      },
+      "id": "9e0b0c20-a34c-46ef-944a-f0829c9df0d8",
+      "name": "Record Failure - SQL - Claim Restock Notices",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3296,
+        2080
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (()=>{const value=$json.error || $json;const msg=String(value?.message || value?.description || value);const status=msg.match(/\\b(?:400|401|403|408|429|500|502|503|504)\\b/u)?.[0] || 'FAILED';return \"EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'15',@stage=N'SQL - Claim This Restock',@code=N'\"+status+\"';\";})() }}",
+        "options": {}
+      },
+      "id": "1477a9a6-6e83-42eb-8b38-eb920235fce5",
+      "name": "Record Failure - SQL - Claim This Restock",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3296,
+        832
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\n const ref=$('Prepare Restock Notice').item.json;\n if (!/^[1-9]\\d{0,18}$/.test(String(ref.notice_id)) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(ref.lease))) return 'SELECT 0;';\n const status=String($json.error?.message || $json.error || '').match(/\\b(?:400|401|403|429|500|502|503|504)\\b/u)?.[0] || 'FAILED';\n return \"EXEC [workflow].[dbo].PharmacyRestockDispatch @action='fail', @notice=\"+ref.notice_id+\n   \", @lease='\"+ref.lease+\"', @error_code='\"+status+\"';\";\n})() }}",
+        "options": {}
+      },
+      "id": "887bda47-cc68-42cc-ae7a-72a53aaed160",
+      "name": "SQL - Record Restock Send Failure",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3744,
+        1024
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4949f2ec-0608-493e-a6b9-af23ac2293e7",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "df08f79c-93c2-4cb8-ab58-524960deb18f",
+      "name": "Capture handled error - SQL - Apply Supplier Availability",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3072,
+        1168
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'15', @stage=N'SQL - Apply Supplier Availability', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "6aef39e4-5ae4-4ef3-9d6b-cbb5e40b05df",
+      "name": "Record handled error - SQL - Apply Supplier Availability",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        3296,
+        1216
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "712ebf8b-f42c-4add-9931-e0070cf8cb34",
+              "leftValue": "={{ $json.buttons.rows[0]?.row?.buttons[0]?.additionalFields?.callback_data === 'rep_register' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "74ede0af-1260-460f-8003-23a293f6e683",
+      "name": "Supplier Registration Offer?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3008,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "التسجيل كمندوب شركة",
+                    "additionalFields": {
+                      "callback_data": "rep_register"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "df9b96af-92ad-4d7a-a5ac-2205c9701b2c",
+      "name": "Send Supplier Registration Offer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3216,
+        -160
+      ],
+      "webhookId": "1eb72f08-623b-4013-a872-725622f1e1b3",
+      "credentials": {
+        "telegramApi": {
+          "id": "t4ppySF4c2JF479S",
+          "name": "Pharmacy Employees"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Staff and Supplier Telegram Updates": {
+      "main": [
+        [
+          {
+            "node": "Read Staff or Supplier Update",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log - Staff and Supplier Telegram Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Staff or Supplier Update": {
+      "main": [
+        [
+          {
+            "node": "Button Press?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Button Press?": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Staff Button",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Staff Commands",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Staff Button": {
+      "main": [
+        [
+          {
+            "node": "SQL - Staff Commands",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Staff Commands": {
+      "main": [
+        [
+          {
+            "node": "Supplier Catalogue Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Staff or Supplier Reply": {
+      "main": [
+        [
+          {
+            "node": "Supplier Registration Offer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Delivery and Supplier Queues": {
+      "main": [
+        [
+          {
+            "node": "SQL - Claim Customer Notice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SQL - Claim Staff Notices",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SQL - Claim Restock Notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Claim Customer Notice": {
+      "main": [
+        [
+          {
+            "node": "Prepare Outbound Notices",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Failure - SQL - Claim Customer Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Claim Staff Notices": {
+      "main": [
+        [
+          {
+            "node": "Prepare Outbound Notices",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Failure - SQL - Claim Staff Notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Outbound Notices": {
+      "main": [
+        [
+          {
+            "node": "Route Outbound Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Outbound Notice": {
+      "main": [
+        [
+          {
+            "node": "Send Staff Text Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Supplier Document to Staff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Supplier Photo to Staff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Courier Assignment Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Staff Text Notice": {
+      "main": [
+        [
+          {
+            "node": "SQL - Acknowledge Sent Notice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log - Send Staff Text Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Supplier Document to Staff": {
+      "main": [
+        [
+          {
+            "node": "SQL - Acknowledge Sent Notice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log - Send Supplier Document to Staff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Supplier Photo to Staff": {
+      "main": [
+        [
+          {
+            "node": "SQL - Acknowledge Sent Notice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log - Send Supplier Photo to Staff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Courier Assignment Notice": {
+      "main": [
+        [
+          {
+            "node": "SQL - Acknowledge Sent Notice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log - Send Courier Assignment Notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Staff or Supplier Reply": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Staff or Supplier Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supplier Catalogue Message?": {
+      "main": [
+        [
+          {
+            "node": "Split Supplier Products",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Staff or Supplier Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Supplier Products": {
+      "main": [
+        [
+          {
+            "node": "Supplier List Needs Formatting?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supplier List Needs Formatting?": {
+      "main": [
+        [
+          {
+            "node": "Build Staff or Supplier Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Supplier Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Supplier Products": {
+      "main": [
+        [
+          {
+            "node": "Prepare Restock Results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Catalogue Lookup (09)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Catalogue Lookup (09)": {
+      "main": [
+        [
+          {
+            "node": "Loop Supplier Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Restock Results": {
+      "main": [
+        [
+          {
+            "node": "SQL - Apply Supplier Availability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Apply Supplier Availability": {
+      "main": [
+        [
+          {
+            "node": "Build Staff or Supplier Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SQL - Claim This Restock",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Capture handled error - SQL - Apply Supplier Availability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Claim This Restock": {
+      "main": [
+        [
+          {
+            "node": "Prepare Restock Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Failure - SQL - Claim This Restock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Claim Restock Notices": {
+      "main": [
+        [
+          {
+            "node": "Prepare Restock Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Failure - SQL - Claim Restock Notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Restock Notice": {
+      "main": [
+        [
+          {
+            "node": "Send Restock to Supplier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Restock to Supplier": {
+      "main": [
+        [
+          {
+            "node": "SQL - Ack Restock Notice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log - Send Restock to Supplier",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Record Restock Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - SQL - Apply Supplier Availability": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - SQL - Apply Supplier Availability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supplier Registration Offer?": {
+      "main": [
+        [
+          {
+            "node": "Send Supplier Registration Offer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Staff or Supplier Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Supplier Registration Offer": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Staff or Supplier Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "2ba40f40-f0c2-4017-8fb5-68700c1011d3",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "kVzCIzEunLZ7ktdP",
+  "tags": []
+}

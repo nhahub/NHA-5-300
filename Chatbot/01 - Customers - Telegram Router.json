@@ -1,0 +1,1759 @@
+{
+  "name": "01 - Customers - Telegram Router",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "6049afe1-819e-4e88-8881-17755cfea704",
+      "name": "Telegram Customer Updates",
+      "webhookId": "d117eb4e-f7db-4d05-b8c7-79c5f061dc66",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        23840,
+        6240
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.telegramReply) || $json.greetingOnly || Boolean($json.scopeCategory) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "6603bbdb-1414-41d4-8914-a4f07692dfc8"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bca05e71-a464-464e-b651-81b5f48a0d9b",
+      "name": "Direct Customer Reply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        25408,
+        6144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst text = String(input.originalMessage || '').normalize('NFKC').replace(/[\\u064b-\\u065f\\u0670ـ]/gu,'')\n  .replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه')\n  .replace(/[٠-٩]/gu,c=>String(c.charCodeAt(0)-1632))\n  .replace(/[۰-۹]/gu,c=>String(c.charCodeAt(0)-1776))\n  .replace(/[؟?!.]+$/gu,'').replace(/\\s+/gu,' ').trim();\nlet action = input.cartAction || '';\nlet quantity = text.match(/^الكميه الجديده\\s*[:：]?\\s*([0-9]{1,10})$/u)?.[1];\nif (quantity) action = 'cart_quantity';\nif (!action && /^(?:السله|سلتي|عرض السله|تعديل السله)$/u.test(text)) action = 'cart_view';\nif (!action && /^(?:طلب جديد|طلب منفصل|طلب جديد منفصل)$/u.test(text)) action = 'cart_new';\nif (!action && /^(?:(?:عرض|متابعه)\\s+)?(?:الطلبات المحفوظه|السلات المحفوظه|الطلبات المنفصله)$/u.test(text)) action = 'cart_parked';\nif (!action && /^[+-]?\\d+(?:[.,٫]\\d+)?$/u.test(text) && text.length <= 24) {\n  action = input.quantityPrompt === true ? 'cart_number' : '';\n  quantity = text;\n}\nconst todayOrders = input.todayOrders === true ||\n  /^(?:(?:متابعه|تتبع|حاله)\\s+(?:الطلب|الاوردر|طلباتي|الطلبات)|طلباتي اليوم|طلبات اليوم)$/u.test(text);\nconst finishedToday=input.finishedToday === true || /^الطلبات المنتهيه اليوم$/u.test(text);\nreturn [{json:{...input,cartAction:action,cartQuantity:quantity,todayOrders:todayOrders || finishedToday,finishedToday}}];\n"
+      },
+      "id": "928b0780-6f4d-4599-a397-2b7c6d936359",
+      "name": "Detect Customer Cart Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        25632,
+        6208
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.cartAction) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "1283c9fe-c510-461c-9132-32593378f7b2"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8cc21e94-6e1b-4be5-b553-51e2a15a1c12",
+      "name": "Customer Cart Action?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        25856,
+        6208
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "GqDMuvxiE19EY91i",
+          "cachedResultName": "06 - Customers - Cart"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "d5ad6e1a-da78-487b-85e3-e7d5b1b6f22f",
+      "name": "Call Customer Cart (06)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        26080,
+        5536
+      ],
+      "notes": "Select 06 - Customers - Cart after import."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.todayOrders === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "0dad39c7-2126-4511-90c5-857d98d0a81d"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "edb8b9b8-39b8-4fcd-a7e5-d17149e2f574",
+      "name": "Customer Today Orders?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        26528,
+        6288
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\n\nIF DB_NAME() <> N'workflow'\nBEGIN\n SELECT N'TRK-DB' AS tracking_error_code, DB_NAME() AS tracking_database;\n RETURN;\nEND;\n\nDECLARE @session NVARCHAR(200) = N'{{ String($json.sessionId || \"\").slice(0,200).replace(/'/g,\"''\") }}';\nDECLARE @from DATETIME2(0) = CONVERT(DATETIME2(0),'{{ $now.setZone(\"Africa/Cairo\").startOf(\"day\").toUTC().toISO({suppressMilliseconds:true, includeOffset:false}) }}',126);\nDECLARE @to DATETIME2(0) = CONVERT(DATETIME2(0),'{{ $now.setZone(\"Africa/Cairo\").plus({days:1}).startOf(\"day\").toUTC().toISO({suppressMilliseconds:true, includeOffset:false}) }}',126);\n\nBEGIN TRY\n EXEC [workflow].[dbo].PharmacyCustomerOpenOrdersToday @session_id=@session, @from_utc=@from, @to_utc=@to,@finished={{ $json.finishedToday === true ? 1 : 0 }};\nEND TRY\nBEGIN CATCH\n SELECT N'TRK-SQL' AS tracking_error_code, ERROR_NUMBER() AS tracking_error_number,\n        ERROR_MESSAGE() AS tracking_error_message, DB_NAME() AS tracking_database;\nEND CATCH;",
+        "options": {}
+      },
+      "id": "fa2ad08d-8e89-4a3f-9a4d-8dfff7aa0267",
+      "name": "SQL - Customer Today Open Orders",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        29664,
+        5632
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cairoDate=new Intl.DateTimeFormat('ar-EG',{\n  timeZone:'Africa/Cairo', dateStyle:'short', timeStyle:'short'\n});\nfunction readXmlRows(value, tag) {\n  const entities = {amp:'&',lt:'<',gt:'>',quot:'\"',apos:\"'\"};\n  function decode(text) {\n    return text.replace(/&(#x[0-9a-f]+|#\\d+|amp|lt|gt|quot|apos);/gi,(raw,key)=>{\n      if (!key.startsWith('#')) return entities[key] ?? raw;\n      const code = key[1].toLowerCase()==='x' ? parseInt(key.slice(2),16) : Number(key.slice(1));\n      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : raw;\n    });\n  }\n  return [...String(value || '').matchAll(new RegExp('<'+tag+'\\\\b([^>]*)\\\\/>','g'))].map(match =>\n    Object.fromEntries([...match[1].matchAll(/([a-z_]+)=\"([^\"]*)\"/g)].map(([,key,text])=>[key,decode(text)])));\n}\n\nfunction courierLabel(name, id) {\n  return String(name || '').trim() || (id ? 'المندوب رقم '+id : 'المندوب');\n}\n\nfunction formatDeliveryTimeline(row, budget = 1300) {\n  const history=readXmlRows(row.courier_history,'handoff');\n  const initial=history.length ? courierLabel(history[0].old_name,history[0].old_id) : courierLabel(row.courier_name,row.courier_id);\n  const events=[\n    ['تم تسجيل الطلب',row.submitted_utc],\n    ['تم تسجيل الفاتورة في الصيدلية',row.invoice_opened_utc],\n    ['تم التجهيز وبانتظار المندوب',row.ready_utc],\n    ['خرج للتوصيل مع '+initial,row.on_way_utc],\n    ...history.map(change=>[\n      'تغيير المندوب من '+courierLabel(change.old_name,change.old_id)+' إلى '+courierLabel(change.new_name,change.new_id),\n      change.at_utc\n    ]),\n    ['تم التسليم',row.delivered_utc],\n    ['المندوب في طريق الرجوع بالطلب',row.returning_utc],\n    ['تم إلغاء الطلب',row.cancelled_utc]\n  ];\n  const sorted=events.flatMap(([label,stamp])=>{\n    if (!stamp) return [];\n    const value=String(stamp).replace(' ','T');\n    const date=new Date(/(?:Z|[+-]\\d{2}:\\d{2})$/i.test(value)?value:value+'Z');\n    return Number.isNaN(date.valueOf()) ? [] : [{label,date}];\n  }).sort((a,b)=>a.date-b.date);\n  const lines=sorted.map(({label,date},index)=>(index+1)+'. '+label+' — '+cairoDate.format(date));\n  let omitted=0;\n  while (lines.join('\\n').length > budget && lines.length>2) {\n    lines.splice(1,1);\n    omitted++;\n  }\n  if (omitted) lines.splice(1,0,'مراحل وسيطة إضافية محفوظة في السجل: '+omitted+'.');\n  return lines.length ? 'مراحل الطلب:\\n'+lines.join('\\n') : '';\n}\n\nfunction renderOrderDetails(row, budget = 1850) {\n  const invoice=readXmlRows(row.invoice_lines,'item');\n  let items=invoice;\n  if (!items.length) {\n    try {\n      const parsed=JSON.parse(row.items_json || '[]');\n      items=Array.isArray(parsed) ? parsed.filter(item=>item && typeof item==='object').map(item=>({\n        name:item.product_name || item.name,code:item.product_id,qty:item.quantity,\n        unit:item.quantity_unit || item.unit,price:item.sell_price,total:item.line_total\n      })) : [];\n    } catch { items=[]; }\n  }\n\n  const money = value => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value).toFixed(2)+' ج.م' : '';\n  const lines = [];\n  for (const [index,item] of items.entries()) {\n    const name=String(item.name || 'صنف '+(item.code || '')).trim().slice(0,180);\n    const qty=String(item.qty ?? '').replace(/(\\.\\d*?[1-9])0+$/,'$1').replace(/\\.0+$/,'');\n    const units=[qty,item.unit].filter(Boolean).join(' ');\n    const price=money(item.price), total=money(item.total);\n    const line=(index+1)+'. '+name+(units?' — '+units:'')+(price?' × '+price:'')+(total?' = '+total:'');\n    if (lines.join('\\n').length+line.length>budget) {\n      lines.push('بنود إضافية في الطلب: '+(items.length-index)+'.');\n      break;\n    }\n    lines.push(line);\n  }\n  if (lines.length) lines.unshift('الأصناف:');\n  const totals=items.map(item=>typeof item.total==='string' || typeof item.total==='number' ? money(item.total) : '');\n  const orderTotal=totals.length && totals.every(Boolean)\n    ? totals.reduce((sum, amount)=>sum+Math.round(parseFloat(amount)*100),0)/100 : null;\n  const total=money(invoice.length ? row.invoice_total ?? orderTotal : orderTotal ?? row.invoice_total);\n  if (total) lines.push((invoice.length || !items.length ? 'إجمالي الفاتورة: ' : 'إجمالي الأصناف: ')+total);\n  if (!items.length) lines.push('تفاصيل الأصناف غير متاحة حاليًا.');\n  return lines.join('\\n');\n}\n\nconst data = $input.all().flatMap(({json}) => {\n  if (json.error || json.tracking_error_code) return [json];\n  return Array.isArray(json.recordset) ? json.recordset : [json];\n});\nconst failure = data.find(row => row?.tracking_error_code || row?.error);\nif (failure) {\n  const error = failure.error;\n  const number = Number(failure.tracking_error_number || error?.number) || null;\n  const code = failure.tracking_error_code === 'TRK-DB' ? 'TRK-DB'\n    : number ? 'TRK-' + number\n    : failure.tracking_error_code || 'TRK-CONNECTION';\n  return [{json:{\n    reply:'تعذّر تحميل طلبات اليوم. جرّب مرة تانية. كود الخطأ: ' + code,\n    trackingDiagnostic:{\n      code,\n      number,\n      database:failure.tracking_database || null,\n      message:failure.tracking_error_message || error?.message ||\n        (typeof error === 'string' ? error : null)\n    }\n  }}];\n}\nconst finished = $('Detect Customer Cart Action').first().json.finishedToday === true;\nconst status = {Completed:'تم التسليم',Delivered:'تم التسليم',Started:'في انتظار التحضير',Assigned:'تم تعيين مندوب',ReadyForDelivery:'جاهز للتوصيل',\n  OnTheWay:'في الطريق',pending_review:'في انتظار المراجعة',accepted:'تم قبول الطلب',\n  preparing:'قيد التحضير',out_for_delivery:'خرج للتوصيل'};\nconst lines=data.filter(o=>o?.order_id).map(o=>{\n  const phone=o.status==='OnTheWay' && !o.returning_utc ? String(o.courier_phone || '').trim() : '';\n  return ['طلب '+(o.public_reference || o.order_id),'رقم الأوردر: '+o.order_id,o.invoice_key ? 'رقم الفاتورة: '+o.invoice_key : '', 'الحالة: '+(o.delivered_utc ? 'تم التسليم' : o.returning_utc && !o.cancelled_utc && !o.delivered_utc ? 'في طريق الرجوع للصيدلية' : status[o.status] || 'قيد المتابعة'),\n    phone ? 'رقم تليفون المندوب: '+phone : '',renderOrderDetails(o),formatDeliveryTimeline(o)].filter(Boolean).join('\\n');\n});\nreturn [{json:{reply:lines.length ? (finished ? 'الطلبات اللي اتسلّمت النهارده' : 'طلبات التوصيل المفتوحة اليوم')+'\\n\\n'+lines.join('\\n\\n') :\n  finished ? 'مفيش طلبات اتسلّمت النهارده.' : 'مفيش طلبات توصيل اتسجلت النهارده ولسه مفتوحة. لو طلبك أقدم، اكتب «متابعة الطلب» وبعدها رقم الطلب.'}}];"
+      },
+      "id": "3bdc4a73-db9f-4496-a3a7-4c02d1c09e0a",
+      "name": "Build Today Open Orders Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        29888,
+        5632
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.medicalContactAction) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "bc42e643-736e-44ac-a27a-79898ab9da86"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "abdaa3f8-78f2-457b-b1d5-e0255b46eea2",
+      "name": "Explicit Medical Contact Action?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        26752,
+        6448
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1a977f89-372c-4f74-a971-95d1ad6ca510",
+              "leftValue": "={{ ['retry_product','cancel_product','open_queued_product','cancel_queued_product','clear_queue','page_queued_products','resume_current'].includes($('Call Customer Input (02)').first().json.verifiedDeferredAction) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d832efd0-460a-49bb-944a-e76cc423221c",
+      "name": "Verified Deferred Customer Action?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        26976,
+        6784
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "aAQz05mzyGLE6iAv",
+          "cachedResultName": "08 - Customers - Telegram Reply and Log"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "15038e8c-5d84-4b52-861b-ffb6063adee8",
+      "name": "Call Customer Telegram Reply (08)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "alwaysOutputData": true,
+      "position": [
+        30784,
+        5888
+      ],
+      "notes": "Select 08 - Customers - Telegram Reply and Log after import."
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Call Customer Input (02)').first().json;\nconst output = $input.first().json;\nconst wrapped = output.route === 'reply' && output.payload;\nreturn [{json:{\n  incoming,\n  response:wrapped ? output.payload : output,\n  medicalReply:wrapped ? output.medicalReply ?? '' : '',\n  scopeNotices:wrapped ? output.scopeNotices ?? '' : '',\n  policyReply:wrapped ? output.policyReply ?? '' : ''\n}}];"
+      },
+      "id": "e3eda45e-edb7-432a-89d5-0f49edcd725f",
+      "name": "Prepare Customer Reply Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30112,
+        5888
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "AayyqJGruKJ0MfFf",
+          "cachedResultName": "02 - Customers - Customer Input"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "1fc84baf-0c0f-4de5-b416-f59928a6051b",
+      "name": "Call Customer Input (02)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "alwaysOutputData": true,
+      "position": [
+        24960,
+        6304
+      ],
+      "notes": "Select 02 - Customers - Customer Input after import."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "XZyw2L8HJJfiB6sk",
+          "cachedResultName": "03 - Customers - Checkout Routing"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "1d26435e-b9b4-4624-8754-97401865db58",
+      "name": "Call Checkout Routing (03)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "alwaysOutputData": true,
+      "position": [
+        27200,
+        6928
+      ],
+      "notes": "Select 03 - Customers - Checkout Routing after import."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "cb81fe95-4e58-4081-9cab-dcb74580f16e"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "product",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "56b9e380-cb8e-48be-92f2-626b186d2eb5"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "product"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "phone",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "33c10a72-e8c9-4ca5-b6b7-ad111c7cad84"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "phone"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "next",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0093e773-cfe8-4b2b-82c2-eb1ceca0d772"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "next"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "8d563129-3f39-4101-b8c8-977f0d14d2c0",
+      "name": "Route Checkout Result",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        27424,
+        6880
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Call Customer Input (02)').first().json;\nconst result = $input.first().json;\nreturn [{json:{mode:'contact',incoming,payload:result.route === 'phone' ? result.payload : result}}];"
+      },
+      "id": "8b2c86ee-385a-47e1-b041-a8b8f640cdb6",
+      "name": "Prepare Pharmacist Contact Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        27648,
+        5984
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Call Customer Input (02)').first().json;\nreturn [{json:{mode:'review',incoming,payload:$input.first().json.payload}}];"
+      },
+      "id": "d55bf3c5-d120-4ae3-8eb5-71d4b86fcacd",
+      "name": "Prepare Pharmacist Intake Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        27648,
+        7120
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "UN6Jd46CHl0STq7b",
+          "cachedResultName": "04 - Customers - Pharmacist Intake"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b1aef40d-4c84-488b-b016-4cc87dbb59c7",
+      "name": "Call Pharmacist Intake (04)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "alwaysOutputData": true,
+      "position": [
+        27872,
+        5984
+      ],
+      "notes": "Select 04 - Customers - Pharmacist Intake after import."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "3457e7d0-74b1-4dd0-a012-4aee46f44be4"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "product",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "e90bb682-40e2-45f2-8a8e-258654b64d84"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "product"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "next",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "417259ab-8154-44f1-89ee-a470cd87ec5e"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "next"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "a82a49f7-be75-4c3b-8461-65d685ba241b",
+      "name": "Route Pharmacist Intake Result",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        28096,
+        5952
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Call Customer Input (02)').first().json;\nconst result = $input.first().json;\nreturn [{json:{mode:'intent',incoming,payload:incoming,intake:result.route === 'next' ? result.intake : undefined}}];"
+      },
+      "id": "38e39b37-ffbe-4c3d-8e64-d6df4a4fbbe7",
+      "name": "Prepare Product and Intent Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        28320,
+        6448
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "564gmb9XYZXhpdko",
+          "cachedResultName": "05 - Customers - Product and Intent Routing"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "10fd372c-d1b8-4369-9976-61a3969e2e73",
+      "name": "Call Product and Intent Routing (05)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "alwaysOutputData": true,
+      "position": [
+        28544,
+        6448
+      ],
+      "notes": "Select 05 - Customers - Product and Intent Routing after import."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "fcb5196e-8d3a-4ddd-b4bc-b4b1936cf33a"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "medical",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "028f7c5e-e152-4537-bd6c-9361996a785e"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "medical"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "a65e63d9-0f4f-4221-97ff-e2792331a507",
+      "name": "Route Product and Intent Result",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        28768,
+        6432
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Call Customer Input (02)').first().json;\nreturn [{json:{...$input.first().json,incoming,mode:'classified'}}];"
+      },
+      "id": "f1595df4-1ae5-4255-a2f6-2d7021704b55",
+      "name": "Prepare Classified Medical Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        28992,
+        6432
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "UN6Jd46CHl0STq7b",
+          "cachedResultName": "04 - Customers - Pharmacist Intake"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "504bd1f2-e0a2-482a-83c8-2794ef107f75",
+      "name": "Call Classified Medical Intake (04)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "alwaysOutputData": true,
+      "position": [
+        29216,
+        6432
+      ],
+      "notes": "Select 04 - Customers - Pharmacist Intake after import."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "5eaf98cb-ce7a-4c6b-8c8a-a6988c488572"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "product",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "c4bbaad4-c4fc-4dec-b36b-8cb536845e8b"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "product"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "3e5b87bb-ed1e-49e1-a0aa-f48d763a80b9",
+      "name": "Route Classified Medical Result",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        29440,
+        6416
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Call Customer Input (02)').first().json;\nreturn [{json:{...$input.first().json,incoming,mode:'product'}}];"
+      },
+      "id": "79ac4576-0031-4f50-9a3f-f92ce1d4c3e2",
+      "name": "Prepare Product Continuation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        29664,
+        5824
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "564gmb9XYZXhpdko",
+          "cachedResultName": "05 - Customers - Product and Intent Routing"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "76224124-536c-4e48-a379-d1ca9d5e8836",
+      "name": "Call Product Continuation (05)",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        29888,
+        5824
+      ],
+      "notes": "Select 05 - Customers - Product and Intent Routing after import."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.cartNumberUnhandled === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "870a2ffd-e738-465a-bc83-e983e7ee60ac"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "308c491d-5994-496b-932c-d19c473da60d",
+      "name": "Cart Number Unhandled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        26304,
+        5536
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const event=$input.first().json;\nconst source=event.callback_query?.message || event.message;\nconst actor=event.callback_query?.from || source?.from;\nconst chat=String(source?.chat?.id || '');\nconst update=String(event.update_id ?? '');\nif (source?.chat?.type!=='private' || actor?.is_bot || String(actor?.id)!==chat ||\n    !/^[1-9][0-9]{0,15}$/.test(chat) || !/^\\d{1,16}$/.test(update)) return [];\nreturn [{json:{event,chat,update}}];"
+      },
+      "id": "6cde651d-205d-4cf5-80f4-789c8a8dc511",
+      "name": "Validate Customer Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        24064,
+        6240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyCustomerUpdate @action='claim', @chat={{ $json.chat }}, @update={{ $json.update }},\n @execution=N'{{ String($execution.id).slice(0,100).replace(/'/g,\"''\") }}';",
+        "options": {}
+      },
+      "id": "1487ab29-dea7-4dd3-ba6c-33343f78a48f",
+      "name": "SQL - Claim Customer Update",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        24288,
+        6240
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const result=$input.first().json;\nconst source=$('Validate Customer Update').first().json;\nif (result.state==='done' || result.state==='running') return [];\nif (result.state==='busy') throw new Error('CUSTOMER-CHAT-BUSY');\nif (result.state!=='claimed') throw new Error('CUSTOMER-UPDATE-CLAIM');\nconst raw=source.event;\nif (result.response_json) {\n  const ready=JSON.parse(result.response_json);\n  return [{json:{...ready,cachedReply:true}}];\n}\nconst text=String(raw.message?.text || '').normalize('NFKC')\n .replace(/[\\u064b-\\u065fـ]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه');\nconst chest=/(?:الم|وجع|ضغط|ضيق) (?:حاد |شديد )?(?:جدا )?(?:في |ب)?الصدر|chest pain/i.test(text);\nconst breathing=/مش قادر(?:ه)? اتنفس|صعوبه شديده في التنفس|فاقد(?:ه)? الوعي|نزيف شديد/i.test(text);\nconst hypothetical=/^(?:ما (?:هي|هو)|ايه|هل الدوا(?:ء)?|ماذا لو|what (?:is|are))/i.test(text.trim());\nconst deniedChest=/(?:مفيش|لا يوجد|معنديش|بدون)\\s+(?:اي\\s+)?(?:الم|وجع|ضغط|ضيق)[^.!؟،]{0,25}الصدر/u.test(text);\nif (!hypothetical && ((chest && !deniedChest) || breathing)) return [{json:{cachedReply:true,incoming:{telegramChatId:source.chat,\n sessionId:'tg-customer:'+source.chat},response:{reply:'الرسالة فيها علامة ممكن تحتاج مساعدة طبية عاجلة. اتصل بخدمات الطوارئ المحلية فورًا.'}}}];\nreturn [{json:raw}];"
+      },
+      "id": "d4de62ac-b442-4fcc-ae9f-8de1818b3fb6",
+      "name": "Restore Claimed Customer Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        24512,
+        6240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "871e8d3b-9325-521c-856c-cc5d056b7b31",
+              "leftValue": "={{ $json.cachedReply === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f3af8e58-3d04-47ac-8e2e-9f994bb0d97d",
+      "name": "Reply Already Prepared?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        24736,
+        6240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyCustomerUpdate @action='cache',\n @chat={{ $('Validate Customer Update').first().json.chat }}, @update={{ $('Validate Customer Update').first().json.update }},\n @execution=N'{{ String($execution.id).slice(0,100).replace(/'/g,\"''\") }}',\n @response=N'{{ JSON.stringify($json).replace(/'/g,\"''\") }}';",
+        "options": {}
+      },
+      "id": "6ebb34da-65db-4185-9232-fe37a9716168",
+      "name": "SQL - Save Reply Before Sending",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        30336,
+        5888
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const result=$input.first().json;\nif (result.state!=='cached' || !result.response_json) throw new Error('CUSTOMER-REPLY-CACHE');\nreturn [{json:JSON.parse(result.response_json)}];"
+      },
+      "id": "a0c08c77-e34c-46b3-8525-1693f2192a0d",
+      "name": "Restore Saved Customer Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        30560,
+        5888
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyCustomerUpdate @action='finish',\n @chat={{ $('Validate Customer Update').first().json.chat }}, @update={{ $('Validate Customer Update').first().json.update }},\n @execution=N'{{ String($execution.id).slice(0,100).replace(/'/g,\"''\") }}';",
+        "options": {}
+      },
+      "id": "1e45faee-c151-470b-9ec4-30f6c5838757",
+      "name": "SQL - Complete Customer Update",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        31008,
+        6624
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ce01ad0e-de5a-531f-a5db-7477a1b32362",
+              "leftValue": "={{ Boolean($json.sessionId) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5b3ee4a2-cb70-4604-a7fa-4fab7396d337",
+      "name": "Customer Input Accepted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        25184,
+        6304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input=$('Validate Customer Update').first().json;\nconst event=input.event;\nreturn (typeof event?.message?.text==='string' && event.message.text.trim())\n  ? [{json:{incoming:{telegramChatId:input.chat,sessionId:'tg-customer:'+input.chat},\n       response:{reply:'تعذّر استكمال قراءة طلبك دلوقتي. جرّب تبعته مرة تانية. IN-ROUTE'}}}]\n  : [{json:{quiet:true}}];"
+      },
+      "id": "7938c4fd-b187-49f3-bea3-d5e3c6b7b06f",
+      "name": "Reply If Customer Input Is Missing",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        29888,
+        7264
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "26c5c1c1-9790-5dae-bfda-f66500fcfa07",
+              "leftValue": "={{ $json.quiet === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ce01d7f4-aab0-4456-9a90-4c6dbe0f8fc1",
+      "name": "Unsupported Callback or Empty Update?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        30112,
+        7264
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{route:'reply',\n  payload:{reply:'تعذّر استكمال طلبك دلوقتي. جرّب تبعته مرة تانية. CUSTOMER-ROUTE'}}}];"
+      },
+      "id": "570b6eaf-7d4c-462d-abd6-f0e1841ae85b",
+      "name": "Build Routing Fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        29664,
+        6112
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Direct Customer Reply?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Detect Customer Cart Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Today Orders?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Customer Today Open Orders",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explicit Medical Contact Action?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Customer Today Open Orders": {
+      "main": [
+        [
+          {
+            "node": "Build Today Open Orders Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explicit Medical Contact Action?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Pharmacist Contact Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verified Deferred Customer Action?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Customer Cart Action": {
+      "main": [
+        [
+          {
+            "node": "Customer Cart Action?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Cart Action?": {
+      "main": [
+        [
+          {
+            "node": "Call Customer Cart (06)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Customer Today Orders?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Today Open Orders Reply": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Customer Reply Context": {
+      "main": [
+        [
+          {
+            "node": "SQL - Save Reply Before Sending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Customer Updates": {
+      "main": [
+        [
+          {
+            "node": "Validate Customer Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Customer Input (02)": {
+      "main": [
+        [
+          {
+            "node": "Customer Input Accepted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Customer Cart (06)": {
+      "main": [
+        [
+          {
+            "node": "Cart Number Unhandled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verified Deferred Customer Action?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Product and Intent Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Checkout Routing (03)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Checkout Routing (03)": {
+      "main": [
+        [
+          {
+            "node": "Route Checkout Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Checkout Result": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Product Continuation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Pharmacist Contact Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Pharmacist Intake Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Routing Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Pharmacist Contact Check": {
+      "main": [
+        [
+          {
+            "node": "Call Pharmacist Intake (04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Pharmacist Intake Check": {
+      "main": [
+        [
+          {
+            "node": "Call Pharmacist Intake (04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Pharmacist Intake (04)": {
+      "main": [
+        [
+          {
+            "node": "Route Pharmacist Intake Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Pharmacist Intake Result": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Product Continuation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Product and Intent Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Routing Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Product and Intent Request": {
+      "main": [
+        [
+          {
+            "node": "Call Product and Intent Routing (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Product and Intent Routing (05)": {
+      "main": [
+        [
+          {
+            "node": "Route Product and Intent Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Product and Intent Result": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Classified Medical Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Routing Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Classified Medical Request": {
+      "main": [
+        [
+          {
+            "node": "Call Classified Medical Intake (04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Classified Medical Intake (04)": {
+      "main": [
+        [
+          {
+            "node": "Route Classified Medical Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Classified Medical Result": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Product Continuation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Routing Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Product Continuation": {
+      "main": [
+        [
+          {
+            "node": "Call Product Continuation (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Product Continuation (05)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cart Number Unhandled?": {
+      "main": [
+        [
+          {
+            "node": "Customer Today Orders?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Customer Update": {
+      "main": [
+        [
+          {
+            "node": "SQL - Claim Customer Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Claim Customer Update": {
+      "main": [
+        [
+          {
+            "node": "Restore Claimed Customer Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Claimed Customer Update": {
+      "main": [
+        [
+          {
+            "node": "Reply Already Prepared?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply Already Prepared?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Save Reply Before Sending",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Customer Input (02)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Save Reply Before Sending": {
+      "main": [
+        [
+          {
+            "node": "Restore Saved Customer Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Saved Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "Call Customer Telegram Reply (08)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Customer Telegram Reply (08)": {
+      "main": [
+        [
+          {
+            "node": "SQL - Complete Customer Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Input Accepted?": {
+      "main": [
+        [
+          {
+            "node": "Direct Customer Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply If Customer Input Is Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply If Customer Input Is Missing": {
+      "main": [
+        [
+          {
+            "node": "Unsupported Callback or Empty Update?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unsupported Callback or Empty Update?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Complete Customer Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Save Reply Before Sending",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Routing Fallback": {
+      "main": [
+        [
+          {
+            "node": "Prepare Customer Reply Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "b8fbe73c-3189-4a9e-ada3-77c931987c8a",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "6STTvVasCc1hGvsb",
+  "tags": []
+}

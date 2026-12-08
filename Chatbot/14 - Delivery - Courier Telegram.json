@@ -1,0 +1,1168 @@
+{
+  "name": "14 - Delivery - Courier Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "b9176944-6221-4c40-b026-f969fb988e70",
+      "name": "Telegram Courier Updates",
+      "webhookId": "1f2de54b-f585-4530-92f5-0987dadab083",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        192,
+        672
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $input.first().json;\nconst callback = event.callback_query;\nconst message = callback?.message || event.message;\nconst user = callback?.from || message?.from;\nconst userId = String(user?.id ?? '');\nif (!/^[1-9]\\d{0,15}$/.test(userId) || user?.is_bot ||\n    message?.chat?.type !== 'private' || userId !== String(message.chat.id)) return [];\n\nconst callbackId = String(callback?.id ?? '');\nconst reply = (action, extra={}) => [{json:{chatId:userId,userId,callbackId,action,...extra}}];\nif (callback) {\n  const data = String(callback.data ?? '');\n  if (['home','apply','orders','history'].includes(data)) return reply(data);\n  const list = /^(active|in_transit):(\\d{1,3})$/.exec(data);\n  if (list && Number(list[2])<=500) return reply(list[1],{page:Number(list[2])});\n  const invoice = /^p(accept|reject):([1-9]\\d{0,37})$/.exec(data);\n  if (invoice) return reply(invoice[1],{invoiceKey:invoice[2]});\n  const order = /^(accept|reject|done|return):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(data);\n  return order ? reply(order[1].toLowerCase(),{orderId:order[2]}) : reply('home');\n}\nconst input = String(message.text ?? '').trim();\nconst contactId = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';\nconst startContact = input.match(new RegExp('^/start(?:@[A-Za-z0-9_]+)?\\\\s+contact_('+contactId+')$','i'));\nif (startContact) return reply('contact_open',{orderId:startContact[1]});\nconst outboundPrefix = \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\";\nconst stripOutboundPrefix = value => {\n  const text = String(value ?? '');\n  return text.startsWith(outboundPrefix) ? text.slice(outboundPrefix.length) : text;\n};\nconst quoted = message.reply_to_message;\nconst contactReply = quoted?.from?.is_bot\n  ? stripOutboundPrefix(quoted.text).match(new RegExp('^تواصل الطلب ('+contactId+')\\\\n','i')) : null;\nif (contactReply) return reply('contact_send',{\n  orderId:contactReply[1],messageId:String(message.message_id ?? ''),text:input.slice(0,1500)\n});\nif (/^\\/(?:start|menu)(?:@[A-Za-z0-9_]+)?(?:\\s|$)/i.test(input)) return reply('home');\nconst text = input.replace(/\\p{Cf}/gu,'')\n  .replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))\n  .replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776))\n  .replace(/[\\uFF1A]/g,':').replace(/٫/g,'.');\nreturn reply('input',{text:text.length<=150 ? text : ''});\n"
+      },
+      "id": "5ebc1cef-ffca-40c1-a3d2-60b53cf7b06a",
+      "name": "Read Telegram Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        416,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "242854db-b676-48b5-b7c3-e76f673cc2d8",
+              "leftValue": "={{ Boolean($json.callbackId) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c352fc6c-5ce1-429a-976b-39170bfb7ec8",
+      "name": "Button Press?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $json.callbackId }}",
+        "additionalFields": {}
+      },
+      "id": "46426517-e5e5-434a-9e7e-b3b8e300b57e",
+      "name": "Acknowledge Telegram Button",
+      "webhookId": "dccd8ab3-eee1-4df9-8b01-4324787e658d",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        864,
+        512
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "IF '{{ $('Read Telegram Update').first().json.action }}' IN ('contact_open','contact_send')\nBEGIN\n EXEC [workflow].[dbo].PharmacyCourierOrderContact\n @actor={{ $('Read Telegram Update').first().json.userId }},\n @order={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($('Read Telegram Update').first().json.orderId || '') ? \"'\" + $('Read Telegram Update').first().json.orderId + \"'\" : 'NULL' }},\n @action='{{ $('Read Telegram Update').first().json.action === 'contact_open' ? 'open' : 'send' }}',\n @message_id={{ /^[1-9][0-9]{0,15}$/.test($('Read Telegram Update').first().json.messageId || '') ? $('Read Telegram Update').first().json.messageId : 'NULL' }},\n @message=N'{{ String($('Read Telegram Update').first().json.text || '').slice(0,1500).replace(/'/g,\"''\") }}';\n RETURN;\nEND;\nEXEC [workflow].[dbo].PharmacyCourierDeskBot\n @telegram_id={{ $('Read Telegram Update').first().json.userId }},\n @action='{{ $('Read Telegram Update').first().json.action }}',\n @text={{ (() => { const v=$('Read Telegram Update').first().json.text; return v == null ? 'NULL' : \"N'\" + v.replace(/'/g,\"''\") + \"'\"; })() }},\n @order={{ $('Read Telegram Update').first().json.orderId ? \"'\" + $('Read Telegram Update').first().json.orderId + \"'\" : 'NULL' }},\n @page={{ $('Read Telegram Update').first().json.page ?? 0 }},\n @pending_invoice={{ $('Read Telegram Update').first().json.invoiceKey ?? 'NULL' }};",
+        "options": {}
+      },
+      "id": "4d897853-30a2-4ad3-8ff7-e4a7f2554f1c",
+      "name": "SQL - Courier Orders",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        1088,
+        576
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Read Telegram Update').first().json;\nconst rows = $input.all().map(item=>item.json);\nconst row = rows[0] || {};\nconst escape = s=>String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst button = (text,callback_data)=>{\n  const action = callback_data.split(':')[0];\n  const style = /^(accept|paccept|done)$/.test(action) ? 'success'\n    : /^(reject|preject|return)$/.test(action) ? 'danger' : 'primary';\n  return {text,additionalFields:{callback_data,style}};\n};\nconst home = [[button('أريد التسجيل كدليفري في الصيدلية','apply')]];\nconst approvedHome = [[button('إظهار الأوردرات','orders')]];\nconst categories = [\n  ['active',button('الطلبات النشطة','active:0')],\n  ['in_transit',button('قيد التوصيل','in_transit:0')],\n  ['history',button('تم التسليم','history')]\n];\nconst orders = [[categories[0][1],categories[1][1]],[categories[2][1],button('القائمة الرئيسية','home')]];\nconst reply = (text,rows)=>({json:{chatId:input.chatId,text:escape(String(text ?? '').trim() || 'اختر من القائمة.'),\n  inlineKeyboard:{rows:rows.map(buttons=>({row:{buttons}}))}}});\n\nif (input.action === 'contact_open' || input.action === 'contact_send') {\n  if (row.result==='prompt') return [{json:{...reply('تواصل الطلب '+row.order_id+'\\nاكتب رسالتك هنا بالرد على الرسالة دي.',[]).json,contactPrompt:true}}];\n  if (row.result==='queued') return [reply('تم تسجيل رسالتك للإرسال للطرف التاني من خلال بوت الدليفري.',[])];\n  return [reply('التواصل غير متاح. لازم الطلب يكون في الطريق والمندوب مخصص للطلب.',[])];\n}\nif (row.result==='home') return [reply('تقدر تقدم طلب للعمل دليفري من الزر.',home)];\nif (row.result==='approved_home') return [reply('اضغط الزر لعرض الأوردرات.',approvedHome)];\nif (input.action==='in_transit' && row.result==='menu')\n  return [reply('قائمة قيد التوصيل غير متاحة مؤقتًا. تواصل مع الصيدلية لتحديث النظام.',orders)];\nif (row.result==='menu') return [reply('اختر قائمة الأوردرات.',orders)];\nif (row.result==='not_registered') return [reply('الأوردرات بتظهر للحسابات المقبولة. تقدر تقدم من الزر.',home)];\nconst messages = {\n name:'اكتب اسمك بالكامل.',\n age:'اكتب سنك بالأرقام.',\n phone:'اكتب رقم تليفونك كاملًا.',\n start_time:'اكتب وقت بداية الشيفت بنظام 24 ساعة. مثال: 10 أو 10.5 أو 10:30.',\n end_time:'اكتب وقت نهاية الشيفت بنظام 24 ساعة. مثال: 17 أو 17.5 أو 17:30. لازم يكون مختلف عن وقت البداية.',\n submitted:'طلبك لسه قيد المراجعة عند المدير.',\n Pending:'طلبك لسه قيد المراجعة عند المدير.',\n Declined:'طلب التقديم اتراجع ولم يتم قبوله.',\n Deleted:'حسابك في بوت الدليفري غير مفعّل. اتصل بمدير الصيدلية لإعادة تنشيطه.',\n pickup_requested:'اتسجل طلب استلامك للأوردر. هنبلغك هنا بقرار الصيدلية.',\n rejected:'تم رفض الأوردر، ومش هيظهر لك تاني.',\n accepted:'تم قبول الأوردر وتسجيله باسمك. تقدر تتابعه من قائمة «قيد التوصيل».',\n unavailable:'الأوردر غير متاح حاليًا.',\n invoice_incomplete:'بيانات الفاتورة المعلّقة ناقصة. راجع الصيدلية قبل قبولها.',\n reported:'تم تسجيل النتيجة. الصيدلية تقدر تتابعها من شاشة الفواتير.'\n};\nconst field = (value, fallback) => String(value ?? '').trim() || fallback;\nconst invoiceDetails = order => [\n  'رقم فاتورة الدليفري: ' + field(order.invoice_key, 'غير مسجل'),\n  'كود العميل: ' + field(order.customer_id, 'غير مسجل'),\n  'عنوان العميل: ' + field(order.delivery_address, 'غير مسجل')\n].join('\\n');\nfunction customerContact(order) {\n  if (!order.mine || !order.contact_kind || order.contact_kind==='none' || !order.contact_number) return '';\n  const label=order.contact_kind==='landline'?'تليفون أرضي':'واتساب';\n  return '\\n'+label+': '+order.contact_number;\n}\nif (row.result==='active' || row.result==='in_transit') {\n  const assigned=row.result==='in_transit';\n  const title=assigned ? 'طلباتك قيد التوصيل' : 'الطلبات النشطة المتاحة للقبول';\n  const visible=rows.filter(r=>r.invoice_key || r.order_id);\n  const cards=visible.slice(0,8).map(o=>{\n    const actions=assigned\n      ? (o.can_report ? [button('تم التوصيل','done:'+o.order_id),button('ارتجاع','return:'+o.order_id)] : [])\n      : [button('قبول',o.invoice_key ? 'paccept:'+o.invoice_key : 'accept:'+o.order_id),\n         button('رفض',o.invoice_key ? 'preject:'+o.invoice_key : 'reject:'+o.order_id)];\n    return reply(title+'\\n\\n'+invoiceDetails(o)+(assigned ? customerContact(o) : ''),actions.length ? [actions] : []);\n  });\n  const nav=[];\n  const page=Number(input.page || 0);\n  if (page>0) nav.push(button('السابق',row.result+':'+(page-1)));\n  if (visible.length>8 && page<500) nav.push(button('التالي',row.result+':'+(page+1)));\n  const otherCategories=categories.filter(([key])=>key!==row.result).map(([,action])=>action);\n  const empty=assigned ? 'مفيش طلبات قيد التوصيل مسندة ليك.' : 'مفيش طلبات نشطة متاحة للقبول.';\n  cards.push(reply(cards.length ? title : empty,nav.length ? [nav,otherCategories] : orders));\n  return cards;\n}\nif (row.result==='history') {\n  const [hour,minute]=String(row.start_time || '00:00').split(':').map(Number);\n  const now=$now.setZone('Africa/Cairo');\n  let start=now.set({hour,minute,second:0,millisecond:0});\n  if (start>now) start=now.minus({days:1}).set({hour,minute,second:0,millisecond:0});\n  const lines=rows.filter(r=>r.order_id && Date.parse(r.history_at)>=start.toMillis()).map(invoiceDetails);\n  if (!lines.length) return [reply('مفيش طلبات تم تسليمها من بداية الشيفت.',orders)];\n  const pageSize=6;\n  return Array.from({length:Math.ceil(lines.length/pageSize)},(_,i)=>reply(\n    ['الطلبات اللي تم تسليمها من بداية الشيفت',...lines.slice(i*pageSize,(i+1)*pageSize)].join('\\n\\n'),orders));\n}\nif (['name','age','phone','start_time','end_time'].includes(row.result))\n  return [reply(messages[row.result],[])];\nif (['Pending','Declined','Deleted','submitted'].includes(row.result))\n  return [reply(messages[row.result],[])];\nif (Object.hasOwn(messages,row.result))\n  return [reply(messages[row.result],orders)];\nreturn [reply('تعذّر الوصول إلى النظام حاليًا. جرّب مرة تانية.',[])];\n"
+      },
+      "id": "f346e771-556d-42e2-a896-ed665a36574c",
+      "name": "Build Courier Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text?.trim() || 'اختر من القائمة.') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "4679fe23-9ea2-4db1-8f8b-937642f10798",
+      "name": "Send Courier Reply",
+      "webhookId": "64de657d-0ff5-4cb9-a4ee-b45e273c838c",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2656,
+        288
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text?.trim() || 'اختر من القائمة.') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[1].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[1].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "beeed594-0e4b-49c1-8ac4-30347e4d0738",
+      "name": "Send Courier Reply - Two Buttons",
+      "webhookId": "517a8983-00be-4b21-b46b-7f0e0ce9045b",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2656,
+        480
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text?.trim() || 'اختر من القائمة.') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[1].row.buttons[1].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[1].row.buttons[1].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "e6811c8e-27b7-4ceb-832d-add10335b085",
+      "name": "Send Courier Reply - One Navigation Button",
+      "webhookId": "bcd56ba1-d0b3-46c0-9514-a7a94fd8ef33",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2656,
+        672
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text?.trim() || 'اختر من القائمة.') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[1].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[1].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[1].row.buttons[1].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[1].row.buttons[1].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "32c27a40-98a6-411c-a509-d19a2e57a743",
+      "name": "Send Courier Reply - Two Navigation Buttons",
+      "webhookId": "7fc1223b-18f8-48b7-885b-5e5764941805",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2656,
+        864
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "3b8db44f-93dc-4fe2-86b8-b88f0327c852",
+                    "leftValue": "={{ $json.inlineKeyboard.rows.map(row => row.row.buttons.length).join(',') || 'none' }}",
+                    "rightValue": "none",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "none"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d9c4f632-1818-405f-88cd-cae40f60bbca",
+                    "leftValue": "={{ $json.inlineKeyboard.rows.map(row => row.row.buttons.length).join(',') || 'none' }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "2"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9f6a2452-1bdc-4e13-8779-6709e6e5260e",
+                    "leftValue": "={{ $json.inlineKeyboard.rows.map(row => row.row.buttons.length).join(',') || 'none' }}",
+                    "rightValue": "1,2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "1,2"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d1b6b851-826f-4867-9bed-33eb0d004fe8",
+                    "leftValue": "={{ $json.inlineKeyboard.rows.map(row => row.row.buttons.length).join(',') || 'none' }}",
+                    "rightValue": "2,2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "2,2"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6fb2aa74-4366-46ca-80fa-cc087a506156",
+                    "leftValue": "={{ $json.inlineKeyboard.rows.map(row => row.row.buttons.length).join(',') || 'none' }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "1"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "41190dea-9d5e-468a-b338-68a7161f6d08",
+      "name": "Route Courier Reply by Keyboard",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2432,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text?.trim() || 'اختر من القائمة.') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "5054509a-171f-4bf7-809f-2f6f8cab8f37",
+      "name": "Send Courier Reply - One Button",
+      "webhookId": "1f8c056e-e0c1-4214-9906-b32f934a3be0",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2656,
+        1056
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9b5d0953-5aa5-4d12-88e9-6a964e62bc5c",
+              "leftValue": "={{ $json.inlineKeyboard.rows.length > 0 && (() => { try { return /^[0-9]+:[A-Za-z0-9_-]{20,}$/.test($env.PHARMACY_COURIER_BOT_TOKEN || ''); } catch { return false; } })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "07f4053e-2565-4941-8e65-0829d8f19b93",
+      "name": "Use Courier Bot API Colors?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $env.PHARMACY_COURIER_BOT_TOKEN + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n chat_id:$json.chatId, text:\"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text?.trim() || 'اختر من القائمة.'), parse_mode:'HTML',\n link_preview_options:{is_disabled:true},\n reply_markup:{inline_keyboard:$json.inlineKeyboard.rows.map(row=>row.row.buttons.map(button=>({\n   text:button.text,callback_data:button.additionalFields.callback_data,style:button.additionalFields.style\n })))}\n } }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "id": "63d191a6-1fd2-424a-a278-f2c114fe1092",
+      "name": "Send Colored Courier Buttons",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1984,
+        512
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d597d911-7ddb-4473-8b8a-19688c41334f",
+              "leftValue": "={{ $json.contactPrompt === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b38a406d-c615-4933-87d7-346455d80816",
+      "name": "Courier Contact Prompt?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1536,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text?.trim() || 'اختر من القائمة.') }}",
+        "replyMarkup": "forceReply",
+        "forceReply": {
+          "force_reply": true
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "3fffb3bb-56e9-48a7-b8c2-d5d19434532b",
+      "name": "Send Courier Contact Prompt",
+      "webhookId": "9b211620-b091-42d9-ba22-3b13e3891f1e",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        320
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "88jN0zAF2pCVk9Yf",
+          "name": "Pharmacy Delivery"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='I',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst update=$json;\nconst callback=update.callback_query;\nconst msg=callback?.message || update.edited_message || update.message;\nconst actor=callback?.from || msg?.from;\nif (!msg?.chat?.id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,audio:msg.audio,\n  video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=callback ? 'callback' : msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nconst meta=callback ? {callback_id:callback.id} :\n  {location:msg.location || msg.venue, contact:msg.contact,\n   file_name:media?.[1]?.file_name,reply_to:msg.reply_to_message?.message_id};\nreturn audit(kind,msg.chat.id,msg.message_id,update.update_id,actor?.id,\n callback ? callback.data : msg.text ?? msg.caption,media?.[1]?.file_id,meta);\n})() }}",
+        "options": {}
+      },
+      "id": "fa804d6d-f7f4-44b8-9eb1-2362c512751a",
+      "name": "Log - Telegram Courier Updates",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        416,
+        768
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "983002b7-e2c8-452c-ab6d-f674b8fcbb96",
+      "name": "Log - Send Courier Reply",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        288
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "9b509e61-756b-4559-84ff-37a42704c932",
+      "name": "Log - Send Courier Reply - Two Buttons",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        480
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "a42a94a6-f380-4599-a923-ea3dce9bcf27",
+      "name": "Log - Send Courier Reply - One Navigation Button",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        672
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "c525a7ed-3335-4817-9852-3c268730d0be",
+      "name": "Log - Send Courier Reply - Two Navigation Buttons",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        864
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "8a181c7b-75cc-4005-b63a-a99d0c68a4de",
+      "name": "Log - Send Courier Reply - One Button",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        1056
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "780a94af-8b60-48cf-899f-16c1cc6bbe43",
+      "name": "Log - Send Colored Courier Buttons",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        2208,
+        416
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='courier',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nreturn audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "6d0f7ea6-597f-4aae-a8e5-b6be30323e0a",
+      "name": "Log - Send Courier Contact Prompt",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1984,
+        320
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().flatMap((item,index)=>{\n const err=item.json.error || item.json;\n if (!/\\b(?:400|401|403)\\b|bad request|unauthorized|forbidden/iu.test(String(err.message || err)))\n  throw new Error('TELEGRAM-COURIER-DELIVERY-UNCERTAIN');\n return [{json:$('Build Courier Reply').itemMatching(index).json,pairedItem:{item:index}}];\n});"
+      },
+      "id": "d8b81863-747f-4c41-9a89-d28097b4cb8b",
+      "name": "Restore Courier Native Buttons",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2208,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b5a920f9-d34c-4994-b0c4-00c9ac90c224",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f8fb4c21-5ae4-4eab-892f-24186254a116",
+      "name": "Capture handled error - SQL - Courier Orders",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1312,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'14', @stage=N'SQL - Courier Orders', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "79fc43ac-c70e-4201-95d3-c76d97cf8d7f",
+      "name": "Record handled error - SQL - Courier Orders",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        1536,
+        672
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Courier Updates": {
+      "main": [
+        [
+          {
+            "node": "Read Telegram Update",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log - Telegram Courier Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Telegram Update": {
+      "main": [
+        [
+          {
+            "node": "Button Press?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Button Press?": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Telegram Button",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Courier Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Telegram Button": {
+      "main": [
+        [
+          {
+            "node": "SQL - Courier Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Courier Orders": {
+      "main": [
+        [
+          {
+            "node": "Build Courier Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Capture handled error - SQL - Courier Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Courier Reply": {
+      "main": [
+        [
+          {
+            "node": "Courier Contact Prompt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Courier Reply by Keyboard": {
+      "main": [
+        [
+          {
+            "node": "Send Courier Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Courier Reply - Two Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Courier Reply - One Navigation Button",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Courier Reply - Two Navigation Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Courier Reply - One Button",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Courier Bot API Colors?": {
+      "main": [
+        [
+          {
+            "node": "Send Colored Courier Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route Courier Reply by Keyboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Courier Contact Prompt?": {
+      "main": [
+        [
+          {
+            "node": "Send Courier Contact Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Use Courier Bot API Colors?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Courier Reply": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Courier Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Courier Reply - Two Buttons": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Courier Reply - Two Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Courier Reply - One Navigation Button": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Courier Reply - One Navigation Button",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Courier Reply - Two Navigation Buttons": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Courier Reply - Two Navigation Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Courier Reply - One Button": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Courier Reply - One Button",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Colored Courier Buttons": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Colored Courier Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore Courier Native Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Courier Contact Prompt": {
+      "main": [
+        [
+          {
+            "node": "Log - Send Courier Contact Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Courier Native Buttons": {
+      "main": [
+        [
+          {
+            "node": "Route Courier Reply by Keyboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - SQL - Courier Orders": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - SQL - Courier Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "1a3c3ffe-012e-4693-be0f-f424dc31dc98",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "M2mjUWqckK2Gee3Q",
+  "tags": []
+}

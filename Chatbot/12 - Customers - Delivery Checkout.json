@@ -1,0 +1,921 @@
+{
+  "name": "12 - Customers - Delivery Checkout",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "e154cb7e-203d-430c-90fd-3bf86414ccb2",
+      "name": "Delivery Request",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        3984,
+        2752
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.deliveryAction === \"help\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "b72de680-9de7-4656-8cc5-632743e41f86"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "741d0f8c-79b0-4853-b4bb-2d341bf3ec4e",
+      "name": "Delivery Help Only?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4208,
+        2752
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nDECLARE @sid NVARCHAR(200)=N'{{ String($json.sessionId || \"\").slice(0,200).replace(/'/g,\"''\") }}';\nDECLARE @action VARCHAR(16)='{{ [\"start\",\"details\",\"confirm\",\"track\",\"cancel_draft\",\"choice_yes\",\"choice_no\",\"location\",\"receipt\",\"complaint_open\",\"complaint_save\",\"alt_contact\",\"profile_use\",\"profile_edit\",\"profile_name\",\"track_public\",\"loc_accept\",\"loc_edit\"].includes($json.deliveryAction) ? $json.deliveryAction : \"invalid\" }}';\nDECLARE @name NVARCHAR(160)=N'{{ String($json.customerName || \"\").slice(0,160).replace(/'/g,\"''\") }}';\nDECLARE @phone NVARCHAR(16)={{ /^(?:01[0-9]{9}|050[0-9]{7})$/.test(String($json.phone || \"\")) ? \"N'\" + $json.phone + \"'\" : \"NULL\" }};\nDECLARE @address NVARCHAR(300)={{ $json.deliveryAction === \"details\" && $json.address ? \"N'\" + String($json.address).slice(0,300).replace(/'/g,\"''\") + \"'\" : \"NULL\" }};\nDECLARE @order UNIQUEIDENTIFIER={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(String($json.orderId || \"\")) ? \"'\" + $json.orderId + \"'\" : \"NULL\" }};\n\nIF @action='alt_contact'\nBEGIN\n DECLARE @alt_kind VARCHAR(12)='{{ [\"same\",\"whatsapp\",\"landline\",\"none\"].includes($json.altKind) ? $json.altKind : \"invalid\" }}';\n DECLARE @alt_number NVARCHAR(16)={{ /^\\+?[0-9]{7,15}$/.test(String($json.altNumber || '')) ? \"N'\" + $json.altNumber + \"'\" : 'NULL' }};\n EXEC [workflow].[dbo].PharmacyCustomerAlternateContact @session_id=@sid,@order_id=@order,@kind=@alt_kind,@number=@alt_number;\n RETURN;\nEND;\n\nIF @action IN ('receipt','complaint_open','complaint_save')\nBEGIN\n DECLARE @message_id BIGINT={{ /^[1-9]\\d{0,15}$/.test(String($json.feedbackMessageId || '')) ? $json.feedbackMessageId : 'NULL' }};\n DECLARE @complaint NVARCHAR(2000)=N'{{ String($json.complaintText || '').slice(0,2000).replace(/'/g,\"''\") }}';\n EXEC [workflow].[dbo].PharmacyDeliveryFeedback @session_id=@sid,@order_id=@order,@action=@action,\n      @message_id=@message_id,@complaint=@complaint;\n RETURN;\nEND;\n\nIF @action='confirm' SET @action='track';\nIF @action IN ('start','choice_yes','choice_no','details','location','cancel_draft','profile_use','profile_edit','profile_name','track_public','track','loc_accept','loc_edit')\nBEGIN\n    IF OBJECT_ID(N'[workflow].[dbo].PharmacyDeliveryCheckout',N'P') IS NULL\n    BEGIN\n      SELECT 'checkout_setup_required' AS result, DB_NAME() AS database_name;\n      RETURN;\n    END;\n    IF NOT EXISTS(SELECT 1 FROM sys.parameters\n                   WHERE object_id=OBJECT_ID(N'[workflow].[dbo].PharmacyDeliveryCheckout',N'P') AND name=N'@location_token')\n    BEGIN\n      SELECT 'checkout_setup_required' AS result, DB_NAME() AS database_name;\n      RETURN;\n    END;\n    IF @action IN ('start','choice_yes','choice_no','cancel_draft')\n    BEGIN\n      EXEC [workflow].[dbo].PharmacyDeliveryCheckout @session_id=@sid,@action=@action;\n      RETURN;\n    END;\n    EXEC [workflow].[dbo].PharmacyDeliveryCheckout @session_id=@sid,@action=@action,@customer_name=@name,@phone=@phone,\n     @address=@address,@order_ref=@order,@phone_invalid={{ $json.phoneInvalid === true ? 1 : 0 }},\n     @latitude={{ Number.isFinite($json.latitude) && Math.abs($json.latitude)<=90 ? $json.latitude.toFixed(7) : 'NULL' }},\n     @longitude={{ Number.isFinite($json.longitude) && Math.abs($json.longitude)<=180 ? $json.longitude.toFixed(7) : 'NULL' }},\n     @venue_address=N'{{ String($json.venueAddress || '').slice(0,300).replace(/'/g,\"''\") }}',\n     @location_token={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.locationToken || '') ? \"'\" + $json.locationToken + \"'\" : 'NULL' }},\n     @checkout_alt_kind={{ ['same','none','whatsapp'].includes($json.altKind) ? \"'\" + $json.altKind + \"'\" : 'NULL' }},\n     @checkout_alt_phone={{ /^01[0-9]{9}$/.test($json.altNumber || '') ? \"N'\" + $json.altNumber + \"'\" : 'NULL' }},\n     @public_reference={{ /^[0-9_\\-]{1,48}$/u.test($json.publicReference || '') ? \"'\" + $json.publicReference + \"'\" : 'NULL' }};\n    RETURN;\nEND;\nEXEC [workflow].[dbo].PharmacyDeliveryChat @session_id=@sid,@action=@action,@order_id=@order;",
+        "options": {}
+      },
+      "id": "9b356518-d395-431d-96d8-b7ac80ee8c49",
+      "name": "SQL - Process Delivery Request",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        4656,
+        2784
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cairoDate=new Intl.DateTimeFormat('ar-EG',{\n  timeZone:'Africa/Cairo', dateStyle:'short', timeStyle:'short'\n});\nfunction readXmlRows(value, tag) {\n  const entities = {amp:'&',lt:'<',gt:'>',quot:'\"',apos:\"'\"};\n  function decode(text) {\n    return text.replace(/&(#x[0-9a-f]+|#\\d+|amp|lt|gt|quot|apos);/gi,(raw,key)=>{\n      if (!key.startsWith('#')) return entities[key] ?? raw;\n      const code = key[1].toLowerCase()==='x' ? parseInt(key.slice(2),16) : Number(key.slice(1));\n      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : raw;\n    });\n  }\n  return [...String(value || '').matchAll(new RegExp('<'+tag+'\\\\b([^>]*)\\\\/>','g'))].map(match =>\n    Object.fromEntries([...match[1].matchAll(/([a-z_]+)=\"([^\"]*)\"/g)].map(([,key,text])=>[key,decode(text)])));\n}\n\nfunction courierLabel(name, id) {\n  return String(name || '').trim() || (id ? 'المندوب رقم '+id : 'المندوب');\n}\n\nfunction formatDeliveryTimeline(row, budget = 1300) {\n  const history=readXmlRows(row.courier_history,'handoff');\n  const initial=history.length ? courierLabel(history[0].old_name,history[0].old_id) : courierLabel(row.courier_name,row.courier_id);\n  const events=[\n    ['تم تسجيل الطلب',row.submitted_utc],\n    ['تم تسجيل الفاتورة في الصيدلية',row.invoice_opened_utc],\n    ['تم التجهيز وبانتظار المندوب',row.ready_utc],\n    ['خرج للتوصيل مع '+initial,row.on_way_utc],\n    ...history.map(change=>[\n      'تغيير المندوب من '+courierLabel(change.old_name,change.old_id)+' إلى '+courierLabel(change.new_name,change.new_id),\n      change.at_utc\n    ]),\n    ['تم التسليم',row.delivered_utc],\n    ['المندوب في طريق الرجوع بالطلب',row.returning_utc],\n    ['تم إلغاء الطلب',row.cancelled_utc]\n  ];\n  const sorted=events.flatMap(([label,stamp])=>{\n    if (!stamp) return [];\n    const value=String(stamp).replace(' ','T');\n    const date=new Date(/(?:Z|[+-]\\d{2}:\\d{2})$/i.test(value)?value:value+'Z');\n    return Number.isNaN(date.valueOf()) ? [] : [{label,date}];\n  }).sort((a,b)=>a.date-b.date);\n  const lines=sorted.map(({label,date},index)=>(index+1)+'. '+label+' — '+cairoDate.format(date));\n  let omitted=0;\n  while (lines.join('\\n').length > budget && lines.length>2) {\n    lines.splice(1,1);\n    omitted++;\n  }\n  if (omitted) lines.splice(1,0,'مراحل وسيطة إضافية محفوظة في السجل: '+omitted+'.');\n  return lines.length ? 'مراحل الطلب:\\n'+lines.join('\\n') : '';\n}\n\nfunction renderOrderDetails(row, budget = 1850) {\n  const invoice=readXmlRows(row.invoice_lines,'item');\n  let items=invoice;\n  if (!items.length) {\n    try {\n      const parsed=JSON.parse(row.items_json || '[]');\n      items=Array.isArray(parsed) ? parsed.filter(item=>item && typeof item==='object').map(item=>({\n        name:item.product_name || item.name,code:item.product_id,qty:item.quantity,\n        unit:item.quantity_unit || item.unit,price:item.sell_price,total:item.line_total\n      })) : [];\n    } catch { items=[]; }\n  }\n\n  const money = value => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value).toFixed(2)+' ج.م' : '';\n  const lines = [];\n  for (const [index,item] of items.entries()) {\n    const name=String(item.name || 'صنف '+(item.code || '')).trim().slice(0,180);\n    const qty=String(item.qty ?? '').replace(/(\\.\\d*?[1-9])0+$/,'$1').replace(/\\.0+$/,'');\n    const units=[qty,item.unit].filter(Boolean).join(' ');\n    const price=money(item.price), total=money(item.total);\n    const line=(index+1)+'. '+name+(units?' — '+units:'')+(price?' × '+price:'')+(total?' = '+total:'');\n    if (lines.join('\\n').length+line.length>budget) {\n      lines.push('بنود إضافية في الطلب: '+(items.length-index)+'.');\n      break;\n    }\n    lines.push(line);\n  }\n  if (lines.length) lines.unshift('الأصناف:');\n  const totals=items.map(item=>typeof item.total==='string' || typeof item.total==='number' ? money(item.total) : '');\n  const orderTotal=totals.length && totals.every(Boolean)\n    ? totals.reduce((sum, amount)=>sum+Math.round(parseFloat(amount)*100),0)/100 : null;\n  const total=money(invoice.length ? row.invoice_total ?? orderTotal : orderTotal ?? row.invoice_total);\n  if (total) lines.push((invoice.length || !items.length ? 'إجمالي الفاتورة: ' : 'إجمالي الأصناف: ')+total);\n  if (!items.length) lines.push('تفاصيل الأصناف غير متاحة حاليًا.');\n  return lines.join('\\n');\n}\n\nconst input = $('Delivery Request').first().json;\nconst raw = $input.first()?.json || {};\nconst value = Array.isArray(raw) ? raw[0] : Array.isArray(raw.recordset) ? raw.recordset[0] : raw;\nconst sql = value || raw;\nconst status = {\n  Started:'تم استلام الطلب',\n  Assigned:'تم تعيين مندوب التوصيل',\n  ReadyForDelivery:'الطلب جاهز للتوصيل',\n  OnTheWay:'الطلب في الطريق',\n  Completed:'تم التسليم وإقفال الفاتورة',\n  Cancelled:'تم إلغاء الطلب',\n  pending_review:'في انتظار مراجعة الصيدلية',\n  accepted:'قبلت الصيدلية الطلب',\n  preparing:'قيد التجهيز',\n  out_for_delivery:'خرج للتوصيل',\n  delivered:'تم التسليم',\n  cancelled:'تم الإلغاء'\n};\nconst orderId = String(sql.order_id || '').trim().toUpperCase();\nconst publicReference = String(sql.public_reference || orderId);\nconst reply = (text,extra={}) => [{json:{reply:text,...extra}}];\nconst hasOrderId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(orderId);\nif (sql.result === 'receipt_saved') return reply('شكرًا لتأكيد استلام طلبك. نتمنى لك يومًا سعيدًا، وتحت أمرك في أي وقت.');\nif (sql.result === 'receipt_not_ready') return reply('الطلب ده ملغي. لو عندك استفسار، اضغط «الشكاوى».');\nif (sql.result === 'feedback_not_found') return reply('الطلب ده غير متاح في محادثتك. راجع رقم الطلب.');\nif (sql.result === 'complaint_prompt' && hasOrderId)\n  return reply('ملاحظات الطلب '+orderId+'\\nرد على الرسالة دي بشكوى أو اقتراح لتحسين الخدمة، بحد أقصى 2000 حرف.',{complaintPrompt:true});\nif (sql.result === 'complaint_saved')\n  return reply('شكرًا لإبلاغنا. تم تسجيل ملاحظاتك برقم '+sql.complaint_id+'، وسيقدر مدير الصيدلية يراجعها.');\nif (sql.result === 'complaint_invalid') return reply('من فضلك اكتب تفاصيل الشكوى في رسالة نصية.');\nif (sql.result === 'phone_conflict')\n  return reply('تعذر استخدام رقم التليفون ده. ابعت رقم تواصل تاني للطلب أو تواصل مع الصيدلية لتحديث بياناتك.');\nconst bit = value => value === true || Number(value) === 1;\nconst missingDetails = () => {\n  if (!bit(sql.has_name) && !bit(sql.has_phone) && !bit(sql.has_address) && !bit(sql.phone_invalid))\n    return 'ابعت بيانات التوصيل بالترتيب، كل معلومة في سطر:\\n1. الاسم\\n2. رقم التليفون\\n3. واتساب للتواصل مع المندوب (اختياري): اكتب نفس الرقم أو رقمًا آخر أو لا يوجد\\n4. العنوان بالتفصيل\\n\\nتقدر تبعت موقعك بزر إرسال الموقع. الموقع اختياري وبيساعدنا نوصل أسرع.';\n  const prompts = [];\n  if (!bit(sql.has_name)) prompts.push('الاسم (اكتب «الاسم: اسمك»)');\n  if (!bit(sql.has_phone)) prompts.push('رقم التليفون (مثال «رقم التليفون: 01XXXXXXXXX»)');\n  if (!bit(sql.has_address)) prompts.push('العنوان (اكتب «العنوان: الشارع ورقم العمارة» أو ابعت موقعك)');\n  const invalid = bit(sql.phone_invalid) ?\n     'الرقم غير صحيح. اكتب موبايل يبدأ بـ01 من 11 رقم، أو أرضي يبدأ بـ050 من 10 أرقام. ينفع كمان تبعت الرقم بصيغة مصر الدولية.\\n\\n' : '';\n  const savedLocation = input.deliveryAction === 'location' ? 'تم حفظ موقعك.\\n\\n' : '';\n  const request = prompts.length ? 'المطلوب لاستكمال التوصيل: ' + prompts.join('، ') + '.' : 'راجع بيانات التوصيل وحاول مرة تانية.';\n  return savedLocation + invalid + request + (prompts.length>1 ? ' تقدر تبعت كل بيان في رسالة منفصلة.' : '');\n};\nif (sql.result === 'no_location_order') return reply('ابدأ طلب دليفري الأول، وبعدها ابعت الموقع.');\nif (sql.result === 'location_review' && sql.location_token && sql.location_address) {\n  return reply('العنوان المقترح من الموقع:\\n'+sql.location_address+'\\n\\nهل العنوان صحيح؟',{\n    choices:[{label:'تأكيد العنوان',value:'loc_accept',style:'success'},\n             {label:'تعديل العنوان',value:'loc_edit',style:'primary'}],\n    choiceOrderId:sql.location_token\n  });\n}\nif (sql.result === 'location_manual')\n  return reply('تم حفظ الإحداثيات. اكتب العنوان بالتفصيل بالشكل ده «العنوان: اسم الشارع ورقم العمارة». هنعرضه عليك للتأكيد.');\nif (sql.result === 'location_expired')\n  return reply('اختيار العنوان ده انتهى. اكتب «دليفري» عشان نعرض أحدث عنوان للتأكيد.');\nif (sql.result === 'invalid_location') return reply('تعذّر قراءة الموقع. ابعته مرة تانية من زر الموقع في تيليجرام.');\nif (sql.result === 'no_active_checkout') return [{json:{deliveryHandled:false}}];\nif (sql.result === 'ask_delivery') return reply('عشان نوصّل طلبك، اكتب «دليفري» لاستكمال بياناتك.');\nif (sql.result === 'contact_saved') return reply('تم حفظ رقم التواصل البديل.');\nif (['ask_whatsapp','ask_landline','contact_invalid','contact_not_found'].includes(sql.result))\n  return reply('تابع طلبك من زر متابعة الطلب. للتواصل مع المندوب استخدم بوت الدليفري بعد خروج الطلب.');\nif (sql.result === 'add_items') return reply('تمام، اكتب الصنف اللي تحب تضيفه والكمية المطلوبة.');\nif (sql.result === 'delivery_declined') return reply('تمام، الأصناف المؤكدة موجودة في السلة. لو حبيت تطلب التوصيل بعدين اكتب دليفري.');\nif (sql.result === 'profile_review' && hasOrderId) {\n  const edit = sql.profile_state === 'edit';\n  if (!bit(sql.has_name) || !bit(sql.has_phone) || !bit(sql.has_address))\n    return reply(missingDetails(),{requestLocation:!bit(sql.has_address)});\n  const fields = ['التليفون: '+sql.profile_phone];\n  if (sql.profile_phone_alt) fields.push('تليفون بديل: '+sql.profile_phone_alt);\n  fields.push('العنوان: '+sql.profile_address);\n  const submitLabel=edit?'حفظ وإرسال الطلب':'استخدم البيانات وأرسل الطلب';\n  const choices=[{label:submitLabel,value:'profile_use',style:'success'}];\n  const help=edit\n    ? 'ابعت البيان اللي عايز تعدله، مثال: «واتساب: نفس الرقم». الموقع اختياري وبيساعدنا نوصل أسرع. لو البيانات صحيحة اضغط «حفظ وإرسال الطلب».'\n    : 'لو البيانات صحيحة استخدمها للطلب. لو محتاج تغيّر حاجة، اضغط «تعديل البيانات».';\n  if (!edit) choices.push({label:'تعديل البيانات',value:'profile_edit',style:'primary'});\n  return reply(['بيانات التوصيل المحفوظة للطلب',...fields,'',help].join('\\n'),{choices,choiceOrderId:orderId});\n}\nif (sql.result === 'checkout_submitted' || sql.result === 'already_submitted') {\n  const message = sql.result === 'checkout_submitted'\n    ? 'تم تسجيل طلبك مبدئيًا. الصيدلية هتأكد التوفر قبل التحضير.'\n    : 'طلبك متسجل بالفعل.';\n  const lines = [message, 'رقم الطلب: ' + publicReference, 'رقم الأوردر: ' + orderId];\n  lines.push('',renderOrderDetails(sql));\n  if (sql.result === 'checkout_submitted' || ['Started','Assigned','preparing','pending_review','accepted'].includes(sql.status))\n    lines.push('', 'الطلب بانتظار تأكيد الصيدلية.');\n  const history=formatDeliveryTimeline(sql);\n  if (history) lines.push('',history);\n  return reply(lines.join('\\n'),{removeLocationKeyboard:true});\n}\nif (sql.result === 'checkout_details_needed')\n  return reply(missingDetails(),{requestLocation:!bit(sql.has_address)});\nif (sql.result === 'checkout_price_missing' || sql.result === 'checkout_price_error') {\n  const names=Array.isArray(sql.priceMissingNames) ? sql.priceMissingNames.join('، ') : '';\n  return reply((names ? 'تعذّر تحديد سعر وحدة البيع للأصناف دي: '+names+'.' : 'تعذّر قراءة الأسعار دلوقتي.')+\n    '\\nسلتك محفوظة. اكتب «ابعت الطلب» للمحاولة مرة تانية.',{deliveryDiagnostic:{code:'DLV-PRICE'}});\n}\nif (sql.result === 'incomplete_items') {\n  let pending=[];\n  try { pending=JSON.parse(sql.checkout_pending_json || '[]'); } catch {}\n  if (!Array.isArray(pending)) pending=[];\n  const current=String(sql.checkout_product_name || '').trim();\n  const labels=pending.map(item=>String(item?.deferredQuantity?.name || item?.product_name || '').trim())\n    .filter(Boolean).slice(0,12);\n  const hasCurrent=Boolean(current) && ['awaiting_reply','awaiting_confirmation','confirm_web_name',\n    'awaiting_quantity','awaiting_attribute','awaiting_choice','awaiting_product_selection'].includes(sql.checkout_product_state);\n  const choices=[];\n  if (hasCurrent) {\n    choices.push({label:sql.checkout_product_state === 'awaiting_reply' ? 'راجع بيانات الصنف الحالي' : 'استكمل الصنف الحالي',value:'resume_current',style:'primary'},\n      {label:'إلغاء الصنف الحالي',value:'cancel_product',style:'danger'});\n  }\n  choices.push({label:'السلة الحالية',value:'cart_view',style:'primary'});\n  return reply(['فيه أصناف لسه محتاجة اختيار أو كمية قبل إرسال الطلب.',\n    hasCurrent ? 'الصنف الحالي: '+current : '',\n    labels.length ? 'الأصناف المؤجلة:\\n'+labels.map((name,index)=>(index+1)+'. '+name).join('\\n') : '',\n    'استكمل أو ألغي اللي مش محتاجه من الأزرار، وبعدها ابعت الطلب.'\n  ].filter(Boolean).join('\\n\\n'),{choices,showCheckoutQueue:true,pending_drugs_json:JSON.stringify(pending)});\n}\nif (sql.result === 'no_details_order') return reply('مفيش طلب توصيل مفتوح لاستكمال البيانات. اكتب دليفري للبدء.');\nif (sql.error || raw.error || !sql.result || ['checkout_setup_required','checkout_sql_error'].includes(sql.result)) {\n  const error = sql.error || raw.error;\n  const code = sql.result === 'checkout_setup_required' ? 'DLV-SETUP'\n    : /^\\d{1,6}$/.test(String(sql.sql_error_number || error?.number || ''))\n      ? 'DLV-' + (sql.sql_error_number || error.number) : 'DLV-SQL';\n  const diagnostic = {code, action:input.deliveryAction, step:sql.checkout_step,\n    database:sql.database_name, detail:sql.sql_error_message || error?.message || (typeof error === 'string' ? error : undefined)};\n  return reply('تعذّر استكمال التوصيل. سلتك محفوظة. كود المتابعة: '+code,{deliveryDiagnostic:diagnostic});\n}\nif (sql.result === 'status') {\n  const returning=Boolean(sql.returning_utc && !sql.cancelled_utc && !sql.delivered_utc);\n  const phone=sql.status==='OnTheWay' && !returning ? String(sql.courier_phone || '').trim() : '';\n  return reply(['الطلب '+publicReference, 'الحالة: '+(returning ? 'في طريق الرجوع للصيدلية' : status[sql.status] || 'قيد المراجعة'),\n    phone ? 'رقم تليفون المندوب: '+phone : '',renderOrderDetails(sql),formatDeliveryTimeline(sql)].filter(Boolean).join('\\n'));\n}\nconst messages = {\n  empty_cart:'السلة الحالية فاضية. اختار صنف وأكد كميته، أو افتح سلة من «الطلبات المحفوظة» لو عندك طلب منفصل.',\n  cart_changed:'الأصناف اتغيرت. اكتب دليفري لمراجعة الطلب المحدث قبل التأكيد.',\n  no_draft:'مفيش مسودة توصيل مفتوحة للإلغاء.',\n  draft_cancelled:'تم إلغاء مسودة الدليفري.',\n  invalid_items:'تعذّر جمع الأصناف والكميات. راجع سلة الطلب ثم اكتب دليفري للمحاولة من جديد.',\n  not_found:'لم أجد الطلب بهذا الرقم في المحادثة الحالية. راجع رقم الطلب وحاول تاني.',\n  missing_session:'تعذر التعرف على جلسة المحادثة. افتح الشات مرة تانية.',\n  cart_too_large:'الطلب كبير على التسجيل من الشات. تواصل مع الصيدلية لاستكماله.'\n};\nreturn reply(messages[sql.result] || 'تعذر إكمال طلب الدليفري حاليا.');\n"
+      },
+      "id": "76b19171-245e-4b6a-8a63-29b10632ec5c",
+      "name": "Build Delivery Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6224,
+        2656
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all();"
+      },
+      "id": "878020a4-c242-49d1-9822-b7d1b3b69ec4",
+      "name": "Return Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6448,
+        2176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyDeliveryCheckout\n @session_id=N'{{ String($json.sessionId).slice(0,200).replace(/'/g,\"''\") }}',\n @action='submit_details',\n @order_ref={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.orderId || '') ? \"'\" + $json.orderId + \"'\" : 'NULL' }},\n @expected_items=N'{{ $json.expectedItems.replace(/'/g,\"''\") }}',\n @merged_items=N'{{ $json.mergedItems.replace(/'/g,\"''\") }}',\n @local_stamp='{{ $now.setZone(\"Africa/Cairo\").toFormat(\"yy-M-d__HH-mm\") }}';",
+        "options": {}
+      },
+      "id": "59781eb2-6d91-406e-a088-c8d693eeb9df",
+      "name": "SQL - Submit Completed Customer Order",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        6000,
+        2496
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "function mergeOrderItems(items) {\n  const grouped = new Map();\n  for (const item of items) {\n    const productId = Number(item?.product_id);\n    const quantity = Number(item?.quantity);\n    const name = String(item?.product_name || '').trim();\n    const unitId = String(item?.unit_id ?? '').trim().replace(/^0+(?=\\d)/u,'');\n    const unit = String(item?.quantity_unit || '').trim();\n    const unitKey = /^[1-9]\\d*$/u.test(unitId) ? 'id:' + unitId :\n      'label:' + unit.normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/\\s+/g,' ');\n    if (!Number.isSafeInteger(productId) || productId <= 0 || !name ||\n        !Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 2147483647)\n      return null;\n    const key = productId + '|' + unitKey;\n    const line = grouped.get(key);\n    if (!line) grouped.set(key,{...item,product_id:productId,quantity,unit_id:unitId,quantity_unit:unit});\n    else {\n      if (line.quantity + quantity > 2147483647) return null;\n      line.quantity += quantity;\n    }\n  }\n  return [...grouped.values()];\n}\nconst raw = $input.first()?.json || {};\nconst data = (Array.isArray(raw) ? raw[0] : Array.isArray(raw.recordset) ? raw.recordset[0] : raw) || raw;\nif (data.result !== 'ready_to_submit') return [{json:data}];\nconst input = $('Delivery Request').first().json;\nlet items;\ntry { items = JSON.parse(data.items_json); } catch { items = null; }\nconst merged = Array.isArray(items) ? mergeOrderItems(items) : null;\nconst serialized = merged?.length ? JSON.stringify(merged) : '';\nif (!serialized || serialized.length > 100000) return [{json:{result:'invalid_items'}}];\nreturn [{json:{...input,result:data.result,orderId:data.order_id,\n  expectedItems:data.items_json,mergedItems:serialized,\n  pricingIds:[...new Set(merged.map(line=>line.product_id))],\n  pricingUnitLabelIds:[...new Set(merged.filter(line=>!line.unit_id || line.unit_id==='0').map(line=>line.product_id))]}}];\n"
+      },
+      "id": "10404ff8-0d86-4820-80d2-afd6633769ef",
+      "name": "Merge Completed Order Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4880,
+        2608
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.result === 'ready_to_submit' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "5fb2e243-92b6-489b-b8bc-e826d31bfa69"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f5527d43-0b98-49a3-8550-6dfd6be28231",
+      "name": "Completed Details Ready to Submit?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5104,
+        2608
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.deliveryAction === \"location\" }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "2dd3b8b9-6396-4737-85a2-a69753c238e4"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04fa426f-fae2-4b28-9e35-73bc1fb168b5",
+      "name": "Delivery Location?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4432,
+        2928
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyDeliveryCheckout\n @session_id=N'{{ /^tg-customer:[1-9]\\d{0,15}$/.test($json.sessionId || '') ? $json.sessionId : '' }}',\n @action='details_context';",
+        "options": {}
+      },
+      "id": "af4a8ed3-460b-439b-9e39-a3be20234cac",
+      "name": "SQL - Find Location Draft",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        5392,
+        3072
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const source=$('Delivery Request').first().json;\nconst raw=$input.first()?.json || {};\nif (raw.legacyCheckoutLocation === true)\n  return [{json:{...raw,needsReverseAddress:true}}];\nconst row=Array.isArray(raw) ? raw[0] : Array.isArray(raw.recordset) ? raw.recordset[0] : raw;\nconst orderId = row?.result === 'active_details' && row?.status === 'draft' ? row.order_id : null;\nconst venueAddress = String(source.venueAddress || '').trim().slice(0,300);\nreturn [{json:{...source,orderId,venueAddress,needsReverseAddress:Boolean(orderId) && venueAddress.length<5}}];\n"
+      },
+      "id": "f86eab17-8164-490b-913c-d9fff88c4075",
+      "name": "Prepare Location Address Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5776,
+        2928
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.needsReverseAddress === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "a8bc476c-1586-4321-8a3a-4010ebc936c7"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dea3ff79-83d0-4309-a6c1-e04a17d74443",
+      "name": "Reverse Address Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6000,
+        3040
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://nominatim:8080/reverse",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "format",
+              "value": "jsonv2"
+            },
+            {
+              "name": "lat",
+              "value": "={{ $json.latitude }}"
+            },
+            {
+              "name": "lon",
+              "value": "={{ $json.longitude }}"
+            },
+            {
+              "name": "accept-language",
+              "value": "ar"
+            },
+            {
+              "name": "zoom",
+              "value": "18"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 4500
+        }
+      },
+      "id": "2667de23-1382-4f73-8e50-e282ac6281ce",
+      "name": "Reverse Location Address",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        6224,
+        3040
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input=$('Prepare Location Address Request').first().json;\nconst row=$input.first()?.json || {};\nconst name=typeof row.display_name==='string' ? row.display_name.replace(/\\s+/gu,' ').trim().slice(0,300) : '';\nreturn [{json:{...input,venueAddress:name.length>=5 && /\\p{L}/u.test(name) && !/^https?:/iu.test(name) ? name : ''}}];\n"
+      },
+      "id": "5bce0d39-b3c7-417c-9aac-2b266f1e7fc4",
+      "name": "Use Reverse Location Address",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6448,
+        3184
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst row=$input.first()?.json || {};\nconst original=$('Delivery Request').first().json;\nconst action=original.deliveryAction;\nif (row.result!=='profile_review' || row.status!=='draft' ||\n    !['start','choice_no','choice_yes','profile_use','profile_edit'].includes(action))\n  return [{json:row}];\n\nconst address=String(row.profile_address || '').trim();\nconst map=address.match(/^https:\\/\\/maps\\.google\\.com\\/\\?q=(-?\\d{1,3}(?:\\.\\d+)?),(-?\\d{1,3}(?:\\.\\d+)?)$/iu);\nconst orderId=String(row.order_id || '');\nif (!map || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(orderId))\n  return [{json:row}];\nconst [latitude,longitude]=map.slice(1).map(Number);\nif (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude)>90 || Math.abs(longitude)>180)\n  return [{json:row}];\n\nreturn [{json:{...original,deliveryAction:'location',orderId,latitude,longitude,\n venueAddress:'',legacyCheckoutLocation:true}}];\n"
+      },
+      "id": "8d836d28-ce5c-4a96-8d6c-e883322f7e20",
+      "name": "Check Saved Checkout Address",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5328,
+        2848
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.legacyCheckoutLocation === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "6ea00158-8235-468d-94ad-06f3503e11b7"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e1e2085e-c6a2-4611-9159-833df77f285c",
+      "name": "Saved Address Needs Geocoding?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5552,
+        2848
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nDECLARE @items XML=N'<ids>{{ $json.pricingIds.filter(id=>Number.isSafeInteger(id) && id>0).map(id=>\"<id>\"+id+\"</id>\").join(\"\") }}</ids>';\nDECLARE @legacy_units XML=N'<items>{{ $json.pricingUnitLabelIds.filter(id=>Number.isSafeInteger(id) && id>0).map(id=>'<item id=\"'+id+'\" />').join(\"\") }}</items>';\nDECLARE @labels TABLE(product_id VARCHAR(38),slot INT,unit_id VARCHAR(38),unit_label NVARCHAR(4000));\nIF @legacy_units.exist('/items/item[1]')=1\n  INSERT INTO @labels(product_id,slot,unit_id,unit_label)\n  EXEC [workflow].[dbo].PharmacyOrderProductUnits @products=@legacy_units;\n\nSELECT CONVERT(VARCHAR(20),r.product_id) AS product_id,\n       CONVERT(VARCHAR(60),CONVERT(DECIMAL(38,12),p.sell_price)) AS base_price,\n       CONVERT(VARCHAR(38),p.product_unit1) AS unit1_id,\n       CONVERT(VARCHAR(38),p.product_unit2) AS unit2_id,\n       CONVERT(VARCHAR(38),p.product_unit3) AS unit3_id,\n       CONVERT(VARCHAR(60),CONVERT(DECIMAL(38,12),p.product_unit1_2)) AS unit2_ratio,\n       CONVERT(VARCHAR(60),CONVERT(DECIMAL(38,12),p.product_unit1_3)) AS unit3_ratio,\n       u1.unit_label AS unit1_label,u2.unit_label AS unit2_label,u3.unit_label AS unit3_label\nFROM (SELECT x.item.value('(text())[1]','BIGINT') AS product_id\n      FROM @items.nodes('/ids/id') x(item)) r\nLEFT JOIN [stock].[dbo].[Products] p ON p.product_id=r.product_id\nLEFT JOIN @labels u1 ON u1.product_id=CONVERT(VARCHAR(38),r.product_id) AND u1.slot=1\nLEFT JOIN @labels u2 ON u2.product_id=CONVERT(VARCHAR(38),r.product_id) AND u2.slot=2\nLEFT JOIN @labels u3 ON u3.product_id=CONVERT(VARCHAR(38),r.product_id) AND u3.slot=3;",
+        "options": {}
+      },
+      "id": "bccb6bc4-d963-4f4a-b06f-97aeaab7d1cf",
+      "name": "SQL - Read Checkout Sell Prices",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        5328,
+        2512
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Merge Completed Order Items').first().json;\nconst rows = $input.all().flatMap(({json}) => Array.isArray(json) ? json :\n  Array.isArray(json.recordset) ? json.recordset : [json]);\nconst fail = (result,fields={})=>[{json:{result,...fields}}];\nconst failedRow = rows.find(row=>row?.error);\nif (failedRow) return fail('checkout_price_error',{priceDiagnostic:failedRow.error});\n\nconst priceById = new Map(rows.filter(row=>row && /^\\d+$/.test(String(row.product_id ?? '')))\n  .map(row=>[String(row.product_id),row]));\nconst fixed12 = value => {\n  const match = /^(\\d+)(?:\\.(\\d{1,12}))?$/u.exec(String(value ?? ''));\n  return match ? BigInt(match[1] + (match[2] || '').padEnd(12,'0')) : null;\n};\nconst unitId = value => String(value ?? '').trim().replace(/^0+(?=\\d)/u,'');\nconst validUnitId = id => /^[1-9]\\d*$/u.test(id);\nconst unitLabel = value => {\n  const label = String(value ?? '').normalize('NFKC').toLowerCase()\n    .replace(/[\\u064b-\\u065f\\u0670ـ]/gu,'').replace(/[أإآ]/g,'ا')\n    .replace(/ى/g,'ي').replace(/ة/g,'ه').trim().replace(/\\s+/g,' ');\n  return /^(?:علبه|عبوه)$/u.test(label) ? 'عبوه' : label;\n};\nfunction findSaleUnit(row,line) {\n  const units = new Map();\n  for (const slot of [1,2,3]) {\n    const id=unitId(row['unit'+slot+'_id']);\n    if (!validUnitId(id)) continue;\n    const ratio=fixed12(slot===1 ? '1' : row['unit'+slot+'_ratio']);\n    const label=unitLabel(row['unit'+slot+'_label']);\n    const unit=units.get(id);\n    if (!unit) units.set(id,{id,ratio,labels:new Set([label])});\n    else {\n      if ((unit.ratio===null || unit.ratio===0n) && ratio>0n) unit.ratio=ratio;\n      unit.labels.add(label);\n    }\n  }\n  const requested=unitId(line.unit_id);\n  if (requested && requested!=='0') return units.get(requested);\n  const label=unitLabel(line.quantity_unit);\n  const matches=[...units.values()].filter(unit=>label && unit.labels.has(label));\n  return matches.length===1 ? matches[0] : undefined;\n}\n\nconst items = JSON.parse(input.mergedItems);\nconst unavailable = [];\nconst money = cents => String(cents/100n)+'.'+String(cents%100n).padStart(2,'0');\nfor (const line of items) {\n  const row = priceById.get(String(line.product_id));\n  const base = fixed12(row?.base_price);\n  const unit = row && findSaleUnit(row,line);\n  if (base===null || !unit || unit.ratio===null || unit.ratio<=0n) {\n    unavailable.push([line.product_name,line.quantity_unit].filter(Boolean).join(' - '));\n    continue;\n  }\n  // Round the price of one selected unit to cents, then multiply by quantity.\n  const cents=(200n*base+unit.ratio)/(2n*unit.ratio);\n  line.unit_id=unit.id;\n  line.sell_price=money(cents);\n  line.line_total=money(cents*BigInt(line.quantity));\n}\nif (unavailable.length) return fail('checkout_price_missing',{priceMissingNames:unavailable});\nconst mergedItems=JSON.stringify(items);\nif (mergedItems.length>100000) return fail('invalid_items');\nreturn [{json:{...input,mergedItems,pricingReady:true}}];\n"
+      },
+      "id": "1c2e8027-435c-42c4-8f28-d106cba7993d",
+      "name": "Build Priced Checkout Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5552,
+        2512
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.pricingReady === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "d8fc8358-101a-47d2-8943-5e3da4a96d91"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c236a162-e263-42b9-b620-759aa10e2969",
+      "name": "Checkout Prices Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5776,
+        2512
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "30708224-5334-4749-96f9-89e1fd9eca4f",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8701c9bf-d533-4cf4-8e08-6e5fc8e2c387",
+      "name": "Capture handled error - Reverse Location Address",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6448,
+        2944
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'12', @stage=N'Reverse Location Address', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "6fcccd07-42f3-41df-a695-35609eede53e",
+      "name": "Record handled error - Reverse Location Address",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        6672,
+        2944
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b2e62c1b-61aa-4faa-a562-dfcbfa16df6e",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ee71ea1d-facc-4488-bfec-bdb12d7522a0",
+      "name": "Capture handled error - SQL - Process Delivery Request",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4880,
+        2320
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'12', @stage=N'SQL - Process Delivery Request', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "2f560f0e-cac8-4cc5-b278-6df940fcaa8a",
+      "name": "Record handled error - SQL - Process Delivery Request",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        5104,
+        2320
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "880d53b0-1598-4960-9f44-66db13592c8e",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4de2d673-ea87-46a7-90c1-3110831572fe",
+      "name": "Capture handled error - SQL - Submit Completed Customer Order",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6224,
+        2448
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'12', @stage=N'SQL - Submit Completed Customer Order', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "6970fc52-10c7-45a8-95a8-5f1d11df4fc8",
+      "name": "Record handled error - SQL - Submit Completed Customer Order",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        6448,
+        2512
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Delivery Request": {
+      "main": [
+        [
+          {
+            "node": "Delivery Help Only?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Help Only?": {
+      "main": [
+        [
+          {
+            "node": "Return Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Delivery Location?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Process Delivery Request": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - SQL - Process Delivery Request",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge Completed Order Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Delivery Reply": {
+      "main": [
+        [
+          {
+            "node": "Return Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Completed Order Items": {
+      "main": [
+        [
+          {
+            "node": "Completed Details Ready to Submit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed Details Ready to Submit?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Read Checkout Sell Prices",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check Saved Checkout Address",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Submit Completed Customer Order": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - SQL - Submit Completed Customer Order",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Delivery Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Location?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Find Location Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Process Delivery Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Find Location Draft": {
+      "main": [
+        [
+          {
+            "node": "Prepare Location Address Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Location Address Request": {
+      "main": [
+        [
+          {
+            "node": "Reverse Address Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reverse Address Needed?": {
+      "main": [
+        [
+          {
+            "node": "Reverse Location Address",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Process Delivery Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reverse Location Address": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - Reverse Location Address",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Use Reverse Location Address",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Reverse Location Address": {
+      "main": [
+        [
+          {
+            "node": "SQL - Process Delivery Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Saved Checkout Address": {
+      "main": [
+        [
+          {
+            "node": "Saved Address Needs Geocoding?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saved Address Needs Geocoding?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Location Address Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Delivery Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Read Checkout Sell Prices": {
+      "main": [
+        [
+          {
+            "node": "Build Priced Checkout Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Priced Checkout Items": {
+      "main": [
+        [
+          {
+            "node": "Checkout Prices Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checkout Prices Ready?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Submit Completed Customer Order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Delivery Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - Reverse Location Address": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - Reverse Location Address",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - SQL - Process Delivery Request": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - SQL - Process Delivery Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - SQL - Submit Completed Customer Order": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - SQL - Submit Completed Customer Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "1f87d6bd-6965-453d-b5c9-6103f4f87926",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "X0jm8HRBgjIc0EKv",
+  "tags": []
+}

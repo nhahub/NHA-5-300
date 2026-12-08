@@ -1,0 +1,505 @@
+{
+  "name": "16 - Policy - Chroma Index",
+  "nodes": [
+    {
+      "parameters": {
+        "model": "openai/text-embedding-3-small",
+        "options": {}
+      },
+      "id": "7b54ce8e-bc8c-4ec6-bb1e-7235de714541",
+      "name": "OpenRouter Policy Embeddings2",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1888,
+        528
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "tCf9DKeozHKUsXka",
+          "name": "OpenAI Pharmacy RAG"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "openai/text-embedding-3-small",
+        "options": {}
+      },
+      "id": "e8137a78-b4dc-469d-a12d-692c6385c63a",
+      "name": "OpenRouter Policy Embeddings1",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1920,
+        160
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "tCf9DKeozHKUsXka",
+          "name": "OpenAI Pharmacy RAG"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "openai/text-embedding-3-small",
+        "options": {}
+      },
+      "id": "06230623-f089-4686-8ae9-db1969010b13",
+      "name": "OpenRouter Policy Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        976,
+        448
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "tCf9DKeozHKUsXka",
+          "name": "OpenAI Pharmacy RAG"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.document }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "section",
+                "value": "={{ $json.section }}"
+              },
+              {
+                "name": "title",
+                "value": "={{ $json.title }}"
+              },
+              {
+                "name": "pages",
+                "value": "={{ $json.pages }}"
+              },
+              {
+                "name": "source",
+                "value": "={{ $json.source }}"
+              },
+              {
+                "name": "source_pdf_sha256",
+                "value": "={{ $json.sourcePdfSha256 }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "4929b5e5-8433-4ed6-ad01-9dce5de6ed34",
+      "name": "Reviewed Policy Document Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        2032,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nfunction normalizeDoc(row) {\n const d=row.document ?? row;\n const m=d.metadata ?? {};\n const clean=typeof d.pageContent==='string' ? d.pageContent.split('\\n\\nمرادفات البحث:')[0] : '';\n const hash=String(m.source_pdf_sha256 || '');\n const id=String(m.section || '');\n const pages=String(m.pages || '').split(',').map(v=>Number(v));\n return {id,hash,pages,text:clean.trim()};\n}\n\nconst seed=$('Policy PDF Passages').first().json;\nconst rows=$input.all().map(item=>item.json);\nconst belongs=(expected,entry)=>entry.id===expected.id && entry.hash===seed.sourcePdfSha256 &&\n    entry.text===expected.excerpt && entry.pages.join(',')===expected.pages.join(',');\nconst saved=rows.map(normalizeDoc);\nconst missing=seed.records.filter(record=>!saved.some(doc=>belongs(record,doc)));\n\nif (missing.length) throw new Error('Chroma did not return the verified passages: '+missing.map(p=>p.id).join(', '));\nreturn [{json:{result:'policy_index_ready',collection:'henna-pharmacy-policy-native-v1',\n source:seed.source,sourcePdfSha256:seed.sourcePdfSha256,passages:seed.records.length}}];\n"
+      },
+      "id": "095903c2-1b8e-405b-98ae-b7fbaa74d688",
+      "name": "Confirm Policy Index Ready",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2272,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "chromaCollection": {
+          "__rl": true,
+          "mode": "id",
+          "value": "henna-pharmacy-policy-native-v1"
+        },
+        "prompt": "سياسة صيدليات حنه: الاسترجاع والاستبدال والتوصيل والدفع وخدمة العملاء",
+        "topK": "={{ $(\"Policy PDF Passages\").first().json.records.length }}",
+        "options": {}
+      },
+      "id": "16916e45-0811-4376-b2c7-32977832ed16",
+      "name": "Verify Policy in Chroma",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreChromaDB",
+      "typeVersion": 1.2,
+      "alwaysOutputData": true,
+      "position": [
+        1920,
+        0
+      ],
+      "credentials": {
+        "chromaSelfHostedApi": {
+          "id": "7rjoJPyF0d8Aa91s",
+          "name": "ChromaDB Self-Hosted account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "chromaCollection": {
+          "__rl": true,
+          "mode": "id",
+          "value": "henna-pharmacy-policy-native-v1"
+        },
+        "embeddingBatchSize": 1,
+        "options": {
+          "clearCollection": false
+        }
+      },
+      "id": "5355bc66-0d8b-47a1-9069-472b90166b3c",
+      "name": "Insert Policy in Chroma",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreChromaDB",
+      "typeVersion": 1.2,
+      "alwaysOutputData": true,
+      "position": [
+        1920,
+        304
+      ],
+      "credentials": {
+        "chromaSelfHostedApi": {
+          "id": "7rjoJPyF0d8Aa91s",
+          "name": "ChromaDB Self-Hosted account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "bc683f35-feb0-4bc5-b1c3-6f6566841bfd",
+      "name": "One Policy Passage at a Time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1728,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.needsInsert === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "e5d683dc-5bed-4793-8d61-3f211e7ca11c"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7645b641-91d4-41f0-9326-9eb58b116581",
+      "name": "Insert Policy Passages?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1472,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nfunction normalizeDoc(row) {\n const d=row.document ?? row;\n const m=d.metadata ?? {};\n const clean=typeof d.pageContent==='string' ? d.pageContent.split('\\n\\nمرادفات البحث:')[0] : '';\n const hash=String(m.source_pdf_sha256 || '');\n const id=String(m.section || '');\n const pages=String(m.pages || '').split(',').map(v=>Number(v));\n return {id,hash,pages,text:clean.trim()};\n}\n\nconst seed=$('Policy PDF Passages').first().json;\nconst rows=$input.all().map(item=>item.json);\nconst belongs=(expected,entry)=>entry.id===expected.id && entry.hash===seed.sourcePdfSha256 &&\n    entry.text===expected.excerpt && entry.pages.join(',')===expected.pages.join(',');\nconst saved=rows.map(normalizeDoc);\nconst missing=seed.records.filter(record=>!saved.some(doc=>belongs(record,doc)));\n\nconst failures=rows.filter(row=>row.error);\nconst absentCollection=/collection[^\\n]{0,150}(?:not found|does not exist)/i;\nif (failures.some(row=>!absentCollection.test(String(row.error?.message || row.error))))\n  throw new Error('Could not check the Chroma policy collection. Check Chroma and the OpenRouter embedding credential.');\nif (!missing.length) return [{json:{needsInsert:false}}];\nreturn missing.map(record=>({json:{needsInsert:true,section:record.id,title:record.title,\n pages:record.pages.join(','),source:seed.source,sourcePdfSha256:seed.sourcePdfSha256,\n document:record.excerpt+'\\n\\nمرادفات البحث: '+record.keywords.split('|').join('، ')\n}}));\n"
+      },
+      "id": "7049f370-30e1-4602-980d-d770531691c9",
+      "name": "Plan Missing Policy Passages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "chromaCollection": {
+          "__rl": true,
+          "mode": "id",
+          "value": "henna-pharmacy-policy-native-v1"
+        },
+        "prompt": "سياسة صيدليات حنه: الاسترجاع والاستبدال والتوصيل والدفع وخدمة العملاء",
+        "topK": "={{ $(\"Policy PDF Passages\").first().json.records.length }}",
+        "options": {}
+      },
+      "id": "a20baf20-b290-4522-8527-fe9f8b8b2b62",
+      "name": "Find Existing Policy Passages",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreChromaDB",
+      "typeVersion": 1.2,
+      "alwaysOutputData": true,
+      "position": [
+        896,
+        224
+      ],
+      "credentials": {
+        "chromaSelfHostedApi": {
+          "id": "7rjoJPyF0d8Aa91s",
+          "name": "ChromaDB Self-Hosted account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// This checksum identifies the PDF from which the reviewed passages below were prepared.\nconst reviewedPdfSha256 = '5c54e76dc6eedb7d62618f4fb42c77cbbe65c840de73814ead5c882461b3f33f';\nconst sourcePdfSha256 = String($input.first().json.sourcePdfSha256 || '').trim().toLowerCase();\nif (sourcePdfSha256 !== reviewedPdfSha256) {\n  throw new Error('The PDF on disk differs from the reviewed policy. Review the passages and update the SHA-256 before indexing.');\n}\nconst chromaApi = \"http://chroma:8000/api/v2/tenants/default_tenant/databases/default_database/collections\";\nconst collection = \"henna-pharmacy-policy\";\nconst embeddingModel = \"openai/text-embedding-3-small\";\n\nconst source='hennaPharmacy_policy.pdf';\nconst records=[\n  {\n    \"id\": \"return_conditions\",\n    \"pages\": [\n      1,\n      5\n    ],\n    \"title\": \"شروط الاسترجاع والاستبدال\",\n    \"excerpt\": \"الاسترجاع أو الاستبدال يتطلب فاتورة الشراء أو ما يثبت الشراء. يجب أن يكون المنتج غير مستخدم، وفي حالته الأصلية، وضمن صلاحيته. تفحص الصيدلية المنتج وتراجع حالته قبل الموافقة أو رد المبلغ.\",\n    \"keywords\": \"استرجاع|ارجاع|ارجع|مرتجع|استبدال|ابدله|بدل المنتج|فاتورة الشراء|اثبات الشراء|بدون فاتوره|من غير فاتوره|مفتوح|مستخدم|الصلاحيه|return policy|proof of purchase|receipt\"\n  },\n  {\n    \"id\": \"return_exceptions\",\n    \"pages\": [\n      1,\n      4\n    ],\n    \"title\": \"المنتجات المستثناة من المرتجع\",\n    \"excerpt\": \"تستثني سياسة المرتجعات أدوية الثلاجة والبخاخات غير المتبرشمة ومستحضرات التجميل. وتنص السياسة أيضًا على أن منتجات الثلاجة لا تخضع للاسترجاع أو الاستبدال.\",\n    \"keywords\": \"تلاجه|ثلاجه|مبرد|بخاخ|سبراي|مختوم|متبرشم|مستحضرات التجميل|كوزمتكس|refrigerated|cosmetics|spray\"\n  },\n  {\n    \"id\": \"return_bundle\",\n    \"pages\": [\n      1\n    ],\n    \"title\": \"مرتجعات العروض\",\n    \"excerpt\": \"عند إرجاع أصناف العروض، يجب إرجاع جميع أصناف العرض بقيمتها وقت العرض.\",\n    \"keywords\": \"ارجاع عرض|مرتجع عرض|استرجاع العرض|العروض|عرض|قطعه من العرض|bundle|return promotion\"\n  },\n  {\n    \"id\": \"refund_card\",\n    \"pages\": [\n      1,\n      4\n    ],\n    \"title\": \"طريقة الاسترداد والمدة البنكية\",\n    \"excerpt\": \"يُرد المبلغ بنفس وسيلة الدفع. وفي الدفع ببطاقة ائتمان، يكون الاسترداد على نفس البطاقة، وقد يستغرق ظهوره في الحساب حتى 21 يوم عمل بحسب الجهة المصدرة للبطاقة.\",\n    \"keywords\": \"استرداد|المبلغ|فلوسي|فلوس|استرجاع الفلوس|فلوسي ترجع|فلوسي هترجع|امتي المبلغ يرجع|كارت|البطاقه|بطاقه|فيزا|البنك|credit card refund|refund\"\n  },\n  {\n    \"id\": \"refund_processing\",\n    \"pages\": [\n      4,\n      5\n    ],\n    \"title\": \"معالجة المبلغ المسترد\",\n    \"excerpt\": \"تعالج الصيدلية المبالغ المستردة نقدًا أو بالبطاقة خلال 48 ساعة. رد المبلغ مشروط بإرجاع المنتج ومراجعة حالته، ووقت ظهور الأموال في الحساب يعتمد على البنك.\",\n    \"keywords\": \"رد المبلغ|استرداد|مده الاسترداد|معالجه|فلوسي|فلوس|المبلغ|البنك|كارت|refund processing|refund\"\n  },\n  {\n    \"id\": \"return_shipping\",\n    \"pages\": [\n      1\n    ],\n    \"title\": \"تكلفة الشحن عند الاسترجاع\",\n    \"excerpt\": \"عند طلب الاسترجاع من خارج المناطق التي تستفيد من التوصيل المجاني، يتحمل العميل تكلفة الشحن، وتُخصم من المبلغ المسترد.\",\n    \"keywords\": \"تكلفه الشحن|شحن المرتجع|شحن الاسترجاع|الشحن|التوصيل المجاني|ارجع|استرجاع|مرتجع|refund shipping|return shipping\"\n  },\n  {\n    \"id\": \"app_age\",\n    \"pages\": [\n      1\n    ],\n    \"title\": \"سن استخدام الخدمة\",\n    \"excerpt\": \"يذكر قسم «حول التطبيق» أن الخدمة مقدّمة للأشخاص الذين تتجاوز أعمارهم 16 عامًا.\",\n    \"keywords\": \"حد السن|سن الاستخدام|العمر|16|السن|الصغار|كم سن|minimum age|age limit\"\n  },\n  {\n    \"id\": \"delivery_minimum\",\n    \"pages\": [\n      2\n    ],\n    \"title\": \"الحد الأدنى للطلب والتوصيل\",\n    \"excerpt\": \"لا يشترط شراء بمبلغ معين للاستفادة من خدمة التوصيل وخدمات الموقع.\",\n    \"keywords\": \"حد ادني|اقل طلب|اقل مبلغ|مينيمم|حد للطلب|حد الطلب|minimum order|minimum spend\"\n  },\n  {\n    \"id\": \"delivery_timing\",\n    \"pages\": [\n      2\n    ],\n    \"title\": \"مدة التوصيل\",\n    \"excerpt\": \"مدة التوصيل تختلف حسب العنوان وتوافر الأصناف في أقرب فرع. إذا كان التوصيل سيستغرق وقتًا أطول من المتوقع، ستتواصل الصيدلية معك لإبلاغك بموعد التسليم.\",\n    \"keywords\": \"مده التوصيل|وقت التوصيل|معاد التوصيل|موعد التوصيل|بياخد قد ايه|ياخد قد ايه|هيوصل امتي|بيوصل امتي|التوصيل|الشحن|الدليفري|دليفري|delivery time|how long|delivery\"\n  },\n  {\n    \"id\": \"delivery_fees\",\n    \"pages\": [\n      9\n    ],\n    \"title\": \"رسوم التوصيل أو التحصيل\",\n    \"excerpt\": \"قد تُضاف رسوم توصيل أو تحصيل إلى سعر المنتج أو الخدمة، وتُوضح الرسوم في الخطوة النهائية عند تسجيل الطلب.\",\n    \"keywords\": \"رسوم التوصيل|تكلفه التوصيل|سعر التوصيل|الدليفري بكام|التوصيل بكام|الشحن بكام|رسوم الشحن|التوصيل مجاني|دليفري مجانا|رسوم التحصيل|delivery fee|shipping cost\"\n  },\n  {\n    \"id\": \"account_security\",\n    \"pages\": [\n      2,\n      6\n    ],\n    \"title\": \"حماية حساب التطبيق\",\n    \"excerpt\": \"استخدم اسم المستخدم وكلمة المرور اللذين أنشأتهما عند التسجيل، وحافظ على سرية بيانات حسابك. تواصل مع الصيدلية فورًا إذا شككت في أن شخصًا آخر يعرف بياناتك أو يستخدمها. قد يُعلّق الحساب في حالات الاحتيال أو إساءة استخدام الخدمة.\",\n    \"keywords\": \"حسابي|كلمه المرور|باسورد|ايميل|البريد|حساب|تسجيل|اختراق الحساب|account security|password\"\n  },\n  {\n    \"id\": \"app_use\",\n    \"pages\": [\n      2,\n      6,\n      7\n    ],\n    \"title\": \"استخدام التطبيق والموقع\",\n    \"excerpt\": \"يُستخدم التطبيق أو الموقع للتصفح والشراء والوصول إلى الخدمات وإدارة الحساب. قد يكون هناك توقف للصيانة، وقد تتغير صور المنتجات أو محتويات التطبيق وتحتاج بعض المعلومات إلى تحديث.\",\n    \"keywords\": \"التطبيق|الموقع|السيرفر|صيانه|عطل|صوره المنتج|الصور|app maintenance|app content|app use\"\n  },\n  {\n    \"id\": \"order_refusal\",\n    \"pages\": [\n      3\n    ],\n    \"title\": \"أسباب رفض الطلب أو إلغائه\",\n    \"excerpt\": \"من الأسباب المذكورة نقص المخزون أو قيود الكمية أو خطأ التسعير أو إيقاف التعامل مع الحساب أو الاشتباه في الاحتيال. تتواصل الصيدلية مع العميل إذا ألغت الطلب أو جزءًا منه، أو احتاجت إلى معلومات إضافية لقبوله. على العميل التأكد من وجوده وقت التسليم.\",\n    \"keywords\": \"رفض الطلب|طلبي اترفض|اتلغي طلبي|طلب اتلغي|الغيتوا|الغاء من الصيدليه|لماذا رفض|order refused|order rejection|order cancelled\"\n  },\n  {\n    \"id\": \"order_customer_change\",\n    \"pages\": [\n      3\n    ],\n    \"title\": \"تعديل الطلب أو إلغاؤه قبل التسليم\",\n    \"excerpt\": \"يمكنك إلغاء طلبك أو تعديله قبل التسليم أو الاستلام. لإضافة سلع يمكنك إعادة الطلب عبر خدمة العملاء على 01501535061 أو عبر دردشة الموقع.\",\n    \"keywords\": \"الغي طلبي|الغاء الطلب|تعديل الطلب|اغير الطلب|اضيف للطلب|اضافه اصناف للطلب|قبل التسليم|change order|cancel my order|add to order\"\n  },\n  {\n    \"id\": \"cancel_refund\",\n    \"pages\": [\n      3,\n      8\n    ],\n    \"title\": \"استرداد مبلغ طلب ألغته الصيدلية\",\n    \"excerpt\": \"إذا أُلغِي الطلب بعد خصم المبلغ من بطاقة الائتمان أو الخصم، يُعاد المبلغ إلى حساب البطاقة وفق الإجراءات المتبعة. وتذكر صفحة 3 أنه قد يضاف رصيد إلى التطبيق حسب الإجراءات المتبعة.\",\n    \"keywords\": \"استرداد بعد الالغاء|الغاء|اتلغي|رجوع المبلغ|خصم المبلغ|خصمتوا|رصيد التطبيق|cancelled order refund\"\n  },\n  {\n    \"id\": \"out_of_stock\",\n    \"pages\": [\n      4,\n      5\n    ],\n    \"title\": \"عند نفاد الصنف\",\n    \"excerpt\": \"إذا لم يتوفر صنف في الطلب، يمكن اختيار بديل مشابه أو إلغاء الصنف. وتذكر السياسة إمكانية تحديد الكمية لكل شخص أو أسرة أو طلب، مع إخطار العميل عند تطبيق القيود.\",\n    \"keywords\": \"لو الصنف مش متوفر|غير متوفر|مش موجود في الطلب|نفاد|المخزون|حد الكميه|قيود الكميه|نفدت|منتج بديل|out of stock|quantity limit\"\n  },\n  {\n    \"id\": \"exchange_deadline\",\n    \"pages\": [\n      4\n    ],\n    \"title\": \"مهلة طلب الاستبدال\",\n    \"excerpt\": \"للطلبات التي تتطلب استبدالًا، تواصل مع خدمة عملاء صيدليات حنه خلال 4 ساعات من استلام الطلب.\",\n    \"keywords\": \"مده الاستبدال|مهله الاستبدال|استبدال|ابدله|استبدله|تبديل|exchange|replacement deadline\"\n  },\n  {\n    \"id\": \"damaged_order\",\n    \"pages\": [\n      4,\n      5\n    ],\n    \"title\": \"طلب تالف أو شكوى جودة\",\n    \"excerpt\": \"إذا كان الطلب تالفًا بوضوح أو لا يفي بمعايير الجودة، يمكنك رفض استلامه وتقديم شكوى على 01501535061. لو اكتشفت صنفًا تالفًا بعد فتح الطلب، أخطر خدمة العملاء خلال 4 ساعات. رد المبلغ يتم بعد إرجاع المنتج ومراجعة حالته.\",\n    \"keywords\": \"شكوي|شكاوي|تالف|بايظ|مكسور|معيوب|رفض الاستلام|damaged|complaint|broken\"\n  },\n  {\n    \"id\": \"support_contact\",\n    \"pages\": [\n      3,\n      4\n    ],\n    \"title\": \"رقم خدمة العملاء والشكاوى\",\n    \"excerpt\": \"رقم خدمة العملاء والشكاوى الوارد في السياسة هو 01501535061. كما تذكر السياسة إمكانية مراسلة خدمة العملاء عبر الدردشة على الموقع.\",\n    \"keywords\": \"خدمه العملاء|رقم الصيدليه|رقم خدمه العملاء|رقم التليفون|هاتف|ازاي اتواصل|رقم الشكاوي|hotline|phone number|customer service|contact\"\n  },\n  {\n    \"id\": \"card_unauthorized\",\n    \"pages\": [\n      5\n    ],\n    \"title\": \"استخدام البطاقة دون إذن\",\n    \"excerpt\": \"تطلب السياسة إبلاغ الصيدلية خلال 24 ساعة من اكتشاف استخدام بطاقة الائتمان دون إذن، وإبلاغ جهة إصدار البطاقة ضمن المهل المذكورة في اتفاقية البطاقة.\",\n    \"keywords\": \"استخدام دون اذن|دون اذني|بدون علمي|خصم غير مصرح|بطاقتي اتسرقت|احتيال البطاقه|unauthorized card|card fraud\"\n  },\n  {\n    \"id\": \"promo\",\n    \"pages\": [\n      5,\n      6\n    ],\n    \"title\": \"شروط أكواد الخصم\",\n    \"excerpt\": \"يسمح النص برمز ترويجي واحد لكل حساب أو أسرة لكل عرض. تُستخدم الأكواد عبر الإنترنت عند إدخال الطلب. قد يتطلب العرض حدًا أدنى أو يخضع لاستثناءات، ولكل رمز تاريخ انتهاء. يذكر القسم أن العمر المطلوب لاستخدام الرمز 16 عامًا أو أكثر.\",\n    \"keywords\": \"كود الخصم|كوبون|برومو|رمز ترويجي|كود خصم|قسيمه|اكواد|خصومات|promo|coupon|discount code\"\n  },\n  {\n    \"id\": \"pricing\",\n    \"pages\": [\n      8,\n      9\n    ],\n    \"title\": \"أسعار التطبيق والمتجر\",\n    \"excerpt\": \"سعر الطلب يعتمد على السعر المعروض على التطبيق وقت تقديم الطلب أو تعديله. قد تختلف أسعار المتجر عن التطبيق، وقد تتغيّر الأسعار أو حالة التوفر. في حالة خطأ في السعر أو معلومات المنتج قد تتواصل الصيدلية معك أو تلغي الطلب وتخطرك.\",\n    \"keywords\": \"فرق السعر|فرق الاسعار|سعر الموقع|السعر في الفرع|تغيير السعر|خطا السعر|التسعير|online price|in-store price\"\n  },\n  {\n    \"id\": \"payment\",\n    \"pages\": [\n      8\n    ],\n    \"title\": \"طرق الدفع المذكورة في السياسة\",\n    \"excerpt\": \"تذكر السياسة الدفع ببطاقة الائتمان أو الدفع نقدًا عند التسليم بحسب الطلب. وقد يحدث خصم البطاقة قبل إرسال المنتج.\",\n    \"keywords\": \"طرق الدفع|ادفع ازاي|ادفع كاش|كاش|فيزا|ادفع عند الاستلام|الدفع عند الاستلام|وسيله الدفع|دفع اونلاين|cash on delivery|payment methods|credit card\"\n  },\n  {\n    \"id\": \"terms_privacy\",\n    \"pages\": [\n      3,\n      7,\n      9\n    ],\n    \"title\": \"شروط الاستخدام وسياسة الخصوصية\",\n    \"excerpt\": \"يمكن الوصول إلى أحدث شروط التطبيق عبر التطبيق، وتذكر الوثيقة أن التحديثات تُنشر على التطبيق أو الموقع. رابط سياسة الخصوصية المذكور هو https://7enna.com/ar/pages/privacy-policy.\",\n    \"keywords\": \"الخصوصيه|سياسه الخصوصيه|الشروط والاحكام|شروط الاستخدام|تحديث الشروط|privacy policy|terms and conditions\"\n  }\n];\nif (!records.length || new Set(records.map(r=>r.id)).size!==records.length ||\n    records.some(r=>!/^[a-z0-9_]+$/.test(r.id) || !r.title || !r.excerpt ||\n      !Array.isArray(r.pages) || !r.pages.length || r.pages.some(page=>!Number.isInteger(page)||page<1)))\n  throw new Error('Policy records or page references are invalid.');\nreturn [{json:{source,sourcePdfSha256,records}}];\n"
+      },
+      "id": "5c0668ea-f826-47e8-8cb2-61e2eba43b1a",
+      "name": "Policy PDF Passages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "binaryData": true,
+        "type": "SHA256",
+        "dataPropertyName": "sourcePdfSha256"
+      },
+      "id": "ed5f952c-4a58-4f42-bb02-46de820003fe",
+      "name": "Hash Policy PDF",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        448,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/data/captures/Chroma/hennaPharmacy_policy.pdf",
+        "options": {
+          "dataPropertyName": "data"
+        }
+      },
+      "id": "7908689c-5a00-445a-a7cd-23b98e453dca",
+      "name": "Read Policy PDF from Disk",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "alwaysOutputData": true,
+      "position": [
+        224,
+        224
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b3397ee6-e079-429b-acee-b16d93a9b386",
+      "name": "Index Policy Manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        224
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "OpenRouter Policy Embeddings1": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Verify Policy in Chroma",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Policy in Chroma": {
+      "main": [
+        [
+          {
+            "node": "Confirm Policy Index Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Policy Embeddings2": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Insert Policy in Chroma",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Policy in Chroma": {
+      "main": [
+        [
+          {
+            "node": "One Policy Passage at a Time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reviewed Policy Document Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Insert Policy in Chroma",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One Policy Passage at a Time": {
+      "main": [
+        [
+          {
+            "node": "Verify Policy in Chroma",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert Policy in Chroma",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Policy Passages?": {
+      "main": [
+        [
+          {
+            "node": "One Policy Passage at a Time",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verify Policy in Chroma",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Missing Policy Passages": {
+      "main": [
+        [
+          {
+            "node": "Insert Policy Passages?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Existing Policy Passages": {
+      "main": [
+        [
+          {
+            "node": "Plan Missing Policy Passages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Policy Embeddings": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Find Existing Policy Passages",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Policy PDF Passages": {
+      "main": [
+        [
+          {
+            "node": "Find Existing Policy Passages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash Policy PDF": {
+      "main": [
+        [
+          {
+            "node": "Policy PDF Passages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Policy PDF from Disk": {
+      "main": [
+        [
+          {
+            "node": "Hash Policy PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Index Policy Manually": {
+      "main": [
+        [
+          {
+            "node": "Read Policy PDF from Disk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "a0ff43f4-2d69-499e-b3cf-c97674003b89",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "WDybTGpAAbUdJu3e",
+  "tags": []
+}

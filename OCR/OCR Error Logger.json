@@ -1,0 +1,400 @@
+{
+  "name": "OCR Error Logger",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "207f0b33-8107-4b9c-a6db-1ec66c51ffe1",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        688
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b4409352-d357-4410-8329-add7d715966e",
+      "name": "Initialize Error Table",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "pharmacy_ocr_execution_errors",
+        "columns": {
+          "column": [
+            {
+              "name": "logged_at"
+            },
+            {
+              "name": "workflow_id"
+            },
+            {
+              "name": "workflow_name"
+            },
+            {
+              "name": "execution_id"
+            },
+            {
+              "name": "execution_url"
+            },
+            {
+              "name": "mode"
+            },
+            {
+              "name": "severity"
+            },
+            {
+              "name": "stage"
+            },
+            {
+              "name": "reason"
+            },
+            {
+              "name": "claim"
+            },
+            {
+              "name": "file_name"
+            },
+            {
+              "name": "page"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "6248d46d-7e9c-4259-810b-fa4af042d370",
+      "name": "Create OCR Error Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        976
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst clean = (value, limit = 350) => String(value ?? '')\n  .replace(/https?:\\/\\/[^\\s\"'<>]+/gi, '[URL]')\n  .replace(/\\bBearer\\s+[a-z0-9._~+\\/-]+=*/gi, 'Bearer [redacted]')\n  .replace(/\\b(api[_ -]?key|authorization|password|secret|access[_ -]?token)\\s*[:=]\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s;,]+)/gi, '$1=[redacted]')\n  .replace(/\\b(?:sk-|AIza)[a-z0-9_-]{12,}/gi, '[redacted]')\n  .replace(/[\\r\\n\\t]+/g,' ').trim().slice(0,limit);\nconst errorText = value => typeof value === 'string' ? value : value?.message ?? '';\n\nconst payload=$input.first().json;\nconst execution=payload.execution ?? {};\nconst trigger=payload.trigger ?? {};\nconst error=execution.error ?? trigger.error;\nreturn [{json:{\n  logged_at:new Date().toISOString(), workflow_id:clean(payload.workflow?.id,100),\n  workflow_name:clean(payload.workflow?.name,160), execution_id:clean(execution.id,100),\n  execution_url:String(execution.url ?? '').split(/[?#]/,1)[0].slice(0,500),\n  mode:clean(execution.mode ?? trigger.mode,40), severity:'fatal',\n  stage:clean(execution.lastNodeExecuted ?? error?.node?.name ?? 'TRIGGER',160),\n  reason:clean(errorText(error) || errorText(error?.cause) || error?.name || 'Workflow execution failed'),\n  claim:'', file_name:'', page:''\n}}];\n"
+      },
+      "id": "9d3d61e6-4792-478c-b04c-7fb0feecb5ac",
+      "name": "Build Fatal OCR Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "pharmacy_ocr_execution_errors",
+        "columns": {
+          "column": [
+            {
+              "name": "logged_at"
+            },
+            {
+              "name": "workflow_id"
+            },
+            {
+              "name": "workflow_name"
+            },
+            {
+              "name": "execution_id"
+            },
+            {
+              "name": "execution_url"
+            },
+            {
+              "name": "mode"
+            },
+            {
+              "name": "severity"
+            },
+            {
+              "name": "stage"
+            },
+            {
+              "name": "reason"
+            },
+            {
+              "name": "claim"
+            },
+            {
+              "name": "file_name"
+            },
+            {
+              "name": "page"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "d0ee228b-c2b6-4bb2-8af0-1b658627d460",
+      "name": "Ensure OCR Error Table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1600,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:$('Build Fatal OCR Log').first().json}];"
+      },
+      "id": "3e6ed5e5-ca14-4696-bcaa-5b68cd8da4de",
+      "name": "Restore Fatal Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "pharmacy_ocr_execution_errors",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "logged_at": "={{ $json.logged_at }}",
+            "workflow_id": "={{ $json.workflow_id }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "execution_id": "={{ $json.execution_id }}",
+            "execution_url": "={{ $json.execution_url }}",
+            "mode": "={{ $json.mode }}",
+            "severity": "={{ $json.severity }}",
+            "stage": "={{ $json.stage }}",
+            "reason": "={{ $json.reason }}",
+            "claim": "={{ $json.claim }}",
+            "file_name": "={{ $json.file_name }}",
+            "page": "={{ $json.page }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "logged_at",
+              "displayName": "logged_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_url",
+              "displayName": "execution_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "severity",
+              "displayName": "severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "reason",
+              "displayName": "reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "claim",
+              "displayName": "claim",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "file_name",
+              "displayName": "file_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "page",
+              "displayName": "page",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "9cd8f15e-18ec-40d5-b9d5-7714ccddca0c",
+      "name": "Insert OCR Error Log",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2096,
+        688
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Initialize Error Table": {
+      "main": [
+        [
+          {
+            "node": "Create OCR Error Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Fatal OCR Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Fatal OCR Log": {
+      "main": [
+        [
+          {
+            "node": "Ensure OCR Error Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure OCR Error Table": {
+      "main": [
+        [
+          {
+            "node": "Restore Fatal Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Fatal Log": {
+      "main": [
+        [
+          {
+            "node": "Insert OCR Error Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "1cee00d2-a7a3-4702-944e-aa268c1d6dde",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "VFg7IjccK7u6pctz",
+  "tags": []
+}

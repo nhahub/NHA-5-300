@@ -1,0 +1,139 @@
+{
+  "name": "17 - Pharmacy Workflow Errors",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "0de5b539-f665-4e10-abf8-90165be72487"
+    },
+    {
+      "parameters": {
+        "jsCode": "const e=$input.first().json;\nconst safe=(value,max)=>String(value || '').replace(/[^\\p{L}\\p{N} _.-]/gu,' ').slice(0,max);\nconst raw=String(e.execution?.error?.message || e.trigger?.error?.message || '');\nconst diagnostic=raw.match(/\\b(?:CUSTOMER-[A-Z-]+|TELEGRAM-[A-Z-]+|CHROMA-[A-Z-]+|INTENT-MODEL|[45][0-9]{2})\\b/u)?.[0] || 'WORKFLOW-FAILED';\nreturn [{json:{workflow:safe(e.workflow?.name,100),stage:safe(e.execution?.lastNodeExecuted || e.trigger?.error?.node?.name,100),\n execution:safe(e.execution?.id,100),diagnostic}}];"
+      },
+      "name": "Build Safe Error Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "de118e1d-f5d2-44d6-abf6-5ec499fc917e"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure\n @workflow=N'{{ $json.workflow.replace(/'/g,\"''\") }}', @stage=N'{{ $json.stage.replace(/'/g,\"''\") }}',\n @execution=N'{{ $json.execution.replace(/'/g,\"''\") }}', @code=N'{{ $json.diagnostic.replace(/'/g,\"''\") }}';",
+        "options": {}
+      },
+      "name": "SQL - Record Failure",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "024cc66e-a409-4699-b5af-6d90ced748d8",
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "name": "Check Queue Health",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        256
+      ],
+      "id": "03d0dc74-c190-495a-b2c1-f7a48e09b1cb"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyQueueHealth;",
+        "options": {}
+      },
+      "name": "SQL - Record Queue Health",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        256
+      ],
+      "id": "7e5ca44b-feb5-44ed-a63b-8b38ab7e0bf6",
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Build Safe Error Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Safe Error Metadata": {
+      "main": [
+        [
+          {
+            "node": "SQL - Record Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Queue Health": {
+      "main": [
+        [
+          {
+            "node": "SQL - Record Queue Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "b2d0f4ae-14e9-4f64-90fb-53e9f52c1a88",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "3unLTuzytFIZbgbU",
+  "tags": []
+}
