@@ -1,0 +1,888 @@
+{
+  "name": "04 - Customers - Pharmacist Intake",
+  "nodes": [
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.medicalContactAction) || /^رقم\\s+(?:التواصل|التليفون|الهاتف)\\s*[:：]/u.test($json.originalMessage || '')  || /^\\+?[0-9٠-٩۰-۹][0-9٠-٩۰-۹ ()-]{8,24}$/u.test($json.originalMessage || '') }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "51d1b7ca-30ad-45c6-8738-da91528eb4c0"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7844235b-19a2-47a7-ac91-0fe45a169588",
+      "name": "Customer Medical Phone Reply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyMedicalContact\n @session_id=N'{{ String($json.sessionId || \"\").slice(0,200).replace(/'/g,\"''\") }}',\n @action='{{ [\"confirm\",\"change\"].includes($json.medicalContactAction) ? $json.medicalContactAction : \"phone\" }}',\n @phone={{ (() => {const v=String($json.originalMessage || \"\").replace(/^.*?[:：]/u,\"\").replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\\s()-]/g,\"\");return /^\\+?[0-9]{10,15}$/.test(v) ? \"N'\" + v + \"'\" : \"NULL\";})() }},\n @draft_id={{ /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test($json.medicalDraftId || \"\") ? \"'\" + $json.medicalDraftId + \"'\" : \"NULL\" }},\n @local_stamp='{{ $now.setZone(\"Africa/Cairo\").toFormat(\"yy-MM-dd_HH-mm\") }}';",
+        "options": {}
+      },
+      "id": "90a87499-97dd-4768-bbfe-95bea0c1fd47",
+      "name": "SQL - Save Customer Medical Contact",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        1024,
+        -48
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ['ask_phone','confirm_phone','saved'].includes($json.result) || Boolean($('Pharmacist Intake Input').first().json.incoming.medicalContactAction) || Boolean($json.error && /^رقم\\s+(?:التواصل|التليفون|الهاتف)\\s*[:：]/u.test($('Pharmacist Intake Input').first().json.incoming.originalMessage || '')) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "6fa2f6ee-0314-4234-8c66-e281f1e0b522"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "30e0767a-dbd6-4c42-b1f8-7b3063e17c87",
+      "name": "Customer Medical Contact Handled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1248,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const result=$input.first().json;\nif (result.result==='ask_phone') return [{json:{reply:'اكتب رقم التواصل مع الصيدلي بالشكل ده: رقم التواصل: 01XXXXXXXXX'}}];\nif (result.result==='saved' && result.public_reference) return [{json:{\n  reply:'اتسجل طلبك لمراجعة الصيدلي.\\nرقم المتابعة: '+result.public_reference+\n    '\\nلمراجعة حالة الاستشارة، اكتب متابعة: '+result.public_reference}}];\nreturn [{json:{reply:result.result==='no_contact_draft'\n  ? 'طلب الاستشارة انتهت صلاحيته. اضغط «أريد الصيدلي» لبدء استشارة جديدة.'\n  : 'تعذّر تسجيل رقم التواصل. حاول مرة تانية.'}}];"
+      },
+      "id": "f2802bd1-dcb2-4124-9cfc-5b5502608cc5",
+      "name": "Build Medical Contact Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3264,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst text = String(input.originalMessage || '').normalize('NFKC')\n  .replace(/لـ+/g, 'ل ').replace(/[\\u064B-\\u065F\\u0670ـ]/g, '').replace(/[؟?!.،]+$/u, '').trim();\nconst prefix = text.match(/^(?:(?:لو سمحت|من فضلك)\\s+)?(?:(?:ممكن|هل\\s+(?:فيه?|يوجد)|عايز[هة]?|عاوز[هة]?|[اأ]ريد|دور\\s+على|ابحث\\s+عن|ما\\s+هو|[إا]يه)\\s+)?(?:البديل|البدائل|بديل|بدائل)(?:\\s+(.+))?$/iu);\nconst suffix = text.match(/^(.{1,120}?)\\s+(?:له|ليه|لها)\\s+(?:بديل|بدائل)$/iu);\nconst normalized = text.replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\\s+/g,' ').replace(/(^|\\s)مالبد(يل|ائل)(?=$|\\s)/u,'$1ما البد$2');\nconst activeAlternative = /^(?:(?:من فضلك|لو سمحت)\\s+)?(?:(?:ما\\s*(?:هو\\s+)?|ايه\\s*|هل\\s+(?:فيه?|يوجد)\\s+|فيه?\\s+|ممكن\\s+)?(?:البديل|البدائل|بديل(?:ه|ها)?|بدائل(?:ه|ها)?)(?:\\s+(?:له|لها|ليه|للدواء|للدوا|للصنف)(?:\\s+(?:ده|دي|الحالي))?)?|(?:هل\\s+)?(?:له|لها|ليه)\\s+(?:بديل|بدائل))$/u.test(normalized);\nconst term = String(activeAlternative ? '' : prefix?.[1] || suffix?.[1] || '')\n  .replace(/^(?:ل|عن)\\s+/u, '')\n  .replace(/^(?:دواء|صنف|كود|رقم)\\s+/u, '').trim()\n  .replace(/[٠-٩]/g, ch => String(ch.charCodeAt(0) - 1632))\n  .replace(/[۰-۹]/g, ch => String(ch.charCodeAt(0) - 1776));\nconst medical = /حامل|الحمل|لحمل|للحوامل|رضاع|برضع|حساسي|حسّاسي|جرع[هة]|أطفال|اطفال|طفل|رضيع|أعراض|اعراض|مريض|بسبب|بديل طبيعي|بديل علاجي|pregnan|breastfeed|allerg|dosage/iu.test(text);\nconst emergency = /صعوب[هة].{0,16}التنفس|مش قادر[هة]? اتنفس|اختناق|فقدان الوعي|فاقد[هة]? الوعي|نزيف شديد|جرع[هة] زائد[هة]|تسمم|severe difficulty breathing|overdose|unconscious/iu.test(text);\nconst usableTerm = /^[\\p{L}\\p{M}\\p{N} ./()+%_-]{1,120}$/u.test(term);\nreturn [{json:{...input,lookupMedicineAlternatives:Boolean(activeAlternative || prefix || suffix) && !emergency,\n  needsPharmacist:medical || (Boolean(term) && !usableTerm),\n  alternativeTerm:usableTerm ? term : ''}}];\n"
+      },
+      "id": "1686c967-b019-4a71-84f4-c06f1679e992",
+      "name": "Detect Medicine Alternative Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.lookupMedicineAlternatives }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "27b3e69d-be89-4891-b164-abddf50f319f",
+      "name": "Medicine Alternative Requested?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1696,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "80r8iHFRvVt51PRd",
+          "cachedResultName": "11 - Customers - Product Alternatives"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "a8782361-d330-4540-99de-4a40f0635855",
+      "name": "Call Google Alternatives",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        3264,
+        96
+      ],
+      "notes": "Select 11 - Customers - Product Alternatives after import."
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nDECLARE @sid NVARCHAR(200)=N'{{ String($json.sessionId || \"\").slice(0,200).replace(/'/g,\"''\") }}';\nDECLARE @intake TABLE(medical_intake_state VARCHAR(16));\nINSERT @intake EXEC [workflow].[dbo].PharmacyMedicalIntake @session_id=@sid;\nSELECT ISNULL((SELECT MAX(medical_intake_state) FROM @intake),'') AS medical_intake_state,\n       ISNULL((SELECT conversation_state FROM [workflow].[dbo].ChatSessions WHERE session_id=@sid),N'') AS product_state,\n       ISNULL((SELECT delivery_checkout_stage FROM [workflow].[dbo].ChatSessions WHERE session_id=@sid),'') AS checkout_stage;",
+        "options": {}
+      },
+      "id": "2cde471e-10df-435a-b41b-1b164c30f300",
+      "name": "SQL - Read Medical Intake",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        1920,
+        384
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Pharmacist Intake Input').first().json.incoming;\nconst intake = $input.first().json;\nconst medicalState = String(intake.medical_intake_state || '');\nconst text = String(input.originalMessage || '').trim();\nconst lookup = text.match(/^متابعة\\s*[:：]\\s*([0-9a-z_+-]+)$/i);\nconst reviewId = lookup?.[1] || '';\nconst validReference = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(reviewId) ||\n  /^\\d{10,15}_\\d{2}-\\d{2}-\\d{2}_\\d{2}-\\d{2}(?:_\\d{1,8})?$/u.test(reviewId);\nconst normalized = text.normalize('NFKC').replace(/[\\u064b-\\u065fـ]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\\s+/g,' ').trim();\nconst handoffCommand = /^(?:ارسال (?:لصيدلي|للصيدلي)|مراجعه (?:ال)?صيدلي|استشاره (?:ال)?صيدلي|استشير (?:ال)?صيدلي)(?:\\s*[:：]|$)/u;\nconst commandMatch = handoffCommand.exec(normalized);\nconst separator = text.search(/[:：]/u);\nconst explicitQuestion = Boolean(commandMatch && separator !== -1);\nconst commandQuestion = explicitQuestion ? text.slice(separator + 1).trim() : '';\nconst emergencySignal = /(?:الم|وجع|ضغط|ضيق) (?:حاد |شديد )?(?:في |ب)?الصدر|chest pain|صعوبه (?:شديده في )?التنفس|مش قادر(?:ه)? اتنفس|اختناق|فقدان الوعي|فاقد(?:ه)? الوعي|نزيف شديد|جرعه زائده|تسمم|severe difficulty breathing|overdose|unconscious/i.test(normalized);\nconst hypothetical = /^(?:هل (?:يسبب|بيسبب|ممكن يسبب)|ايه علامات|ما هي اعراض|ماذا لو|لو حد)/u.test(normalized);\nconst reportedEmergency = /(?:عندي|حصل|عنده|عندها|انا |اخدت|اخذ|اخذنا|بلع|شرب|بينزف|فاقد|مش قادر|ما بيقدرش)/iu.test(normalized);\nconst emergency = emergencySignal && (!hypothetical || reportedEmergency);\nconst pediatricUseQuestion = /(?:ينفع|يناسب|مناسب|امن|استخدم|استعمل|ادي|جرعه|جرعته)\\s+[^؟?!\\.]{0,55}(?:(?:ل)?(?:ال)?(?:اطفال|طفل|رضيع|رضع)(?=$|[^\\u0621-\\u064a])|عمر(?:ه|ها)?\\s)/u.test(normalized);\nconst pregnancyFollowUp = /^(?:انا\\s+)?(?:حمل|حامل)\\s+(?:في|بالشهر|الشهر)(?=$|\\s)|^(?:في\\s+)?الشهر\\s+(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع)\\s*(?:من الحمل)?\\s*[؟?!\\.]*$/u.test(normalized);\nconst ingredientFollowUpPattern = /^(?:(?:ما\\s*(?:هي|هو)|ايه|ما|اعطني معلومات عن|اديني معلومات عن|عايز اعرف|عاوز اعرف|اريد معرفه|ممكن اعرف|ممكن تقول لي)\\s*)?(?:اسم\\s+)?(?:الماده\\s+الفعاله|المواد\\s+الفعاله|المكون\\s+الفعال|اسمه\\s+العلمي|تركيبه|مكوناته)(?:\\s+(?:للدواء|للدوا|للصنف|للدواء ده|للصنف الحالي|في الدوا ده))?\\s*[؟?!.]*$/u;\nconst ingredientFollowUp = ingredientFollowUpPattern.test(normalized);\nconst compositionName = ingredientFollowUp ? '' : normalized.match(/^(?:(?:ما\\s*(?:هي|هو)|ايه|اريد معرفه)\\s*)?(?:اسم\\s+)?(?:الماده الفعاله|المواد الفعاله|المكون الفعال)\\s+(?:(?:لدواء|دواء)\\s+|ل(?=ا))?([\\p{L}][\\p{L}\\p{M} -]{0,59})(?:[؟?!.]+)?$/u)?.[1].trim() || '';\nconst classFollowUp = /^(?:(?:انت\\s+)?متاكد(?:ه)?(?:\\s+من\\s+انه|\\s+انه)?|هل\\s+هو|هو)\\s+(?:موسع\\s+عضلي|مرخي\\s+(?:للعضلات|عضلي)|مضاد\\s+حيوي)\\s*[؟?!.]*$/u.test(normalized);\nconst generalSymptomQuestion = /^(?:هل\\s+)?(?:الم|وجع|تنميل|تورم|صداع|دوخه)\\s+.+/u.test(normalized);\nconst medicalTopic = /(?:جرعه|جرعته|جرعتها|كام حبه|كم حبه|كام قرص|كم قرص|كام مل|كم مل|وزنه|وزنها)/u.test(normalized)\n  ? 'dose'\n  : pregnancyFollowUp || /(?:الحمل|للحمل|حامل|حوامل|الرضاعه|للرضاعه|برضع)/u.test(normalized)\n    ? 'pregnancy'\n    : pediatricUseQuestion ? 'pediatric' : 'general';\nconst pharmacistRequest = /^(?:لو سمحت\\s+|من فضلك\\s+)?(?:(?:اريد|عايز(?:ه)?|عاوز(?:ه)?|محتاج(?:ه)?|ممكن|ابغي|ابي)\\s+(?:(?:ان\\s+)?(?:اكلم|اتكلم مع|اتواصل مع|اتحدث مع|اسال|استشير|رد من|التحدث مع|التواصل مع)\\s+)?|(?:حولني|وصلني)\\s+(?:الى\\s+|ل)?)ا?ل?صيدلي(?:ه)?(?=$|[^\\u0621-\\u064a])/u.test(normalized);\nconst symptomReport = /^(?:(?:عندي|عندى|عنده|عندها|بحس ب|بعاني من|اعاني من)\\s+)?(?:ال)?(?:الم|وجع|شد عضلي|تورم|تنميل|سخونيه|حراره|صداع|كحه|سعال|دوخه|قيء|اسهال|ضيق نفس)(?=$|[^\\p{L}])/u.test(normalized);\nconst usesFollowUpPattern = /^(?:(?:ما\\s*(?:هي|هو)|ايه|ما|عايز اعرف|اعطني معلومات عن|اديني معلومات عن)\\s*)?(?:(?:ال)?(?:استخدامات|استعمالات)(?:ه|ها)?|دواعي\\s+(?:الاستخدام|الاستعمال)|بيستخدم\\s+لايه|بيتعالج\\s+بيه\\s+ايه|بيعالج\\s+ايه)(?:\\s+(?:الدواء|الدوا|العلاج|الصنف)(?:\\s+(?:ده|دي|الحالي))?)?\\s*[؟?!.]*$/u;\nconst usesFollowUp = usesFollowUpPattern.test(normalized);\nconst detailQuestions = normalized.split(/[؟?؛]+|\\s+و\\s*(?=(?:ما\\s*هي|ايه|اعطني|هل)\\s*)/u)\n  .map(part => part.trim()).filter(Boolean);\nconst combinedDrugDetails = detailQuestions.length > 1 &&\n  detailQuestions.every(part => usesFollowUpPattern.test(part) || ingredientFollowUpPattern.test(part));\nconst otherDrugFollowUp = /^(?:(?:ما\\s*(?:هي|هو)|ايه|ما)\\s*)?(?:(?:اعراضه|اثاره) الجانبيه|(?:الاعراض|الاثار) الجانبيه|موانع استخدامه|هل له اعراض جانبيه|موانع استعماله|فوايده|فعاليته)(?:\\s+(?:للدواء|للصنف|للدوا)(?:\\s+(?:ده|الحالي))?)?\\s*[؟?!.]*$/u.test(normalized);\nconst medical = /^(?:الصيدلي|صيدلي)(?:\\s|$)|اعراض جانبيه|تداخل دوائي|جرعتي|الجرعه المناسبه|جرعته? كام|جرعته? كم|الجرعه كام|الجرعه كم|امن(?:ه)? (?:للحمل|للحامل)|ينفع (?:في|مع) الحمل|ينفع اخد|ينفع ادي|تحليل طبي|تشخيص|هل استخدم|هل اتناول|اثناء الحمل|مع الرضاعه|مسكن (?:قوي|ضعيف)|هل (?:هو |ده )?مسكن|بيسكن الالم|ينفع (?:للحوامل|للحامل|للرضاعه)/i.test(normalized);\n\nconst doctor = /(?:اكلم|اتكلم مع|اتواصل مع|اتحدث مع|اريد|محتاج|عاوز|عايز)\\s+(?:ال)?(?:دكتور|طبيب)(?=$|[^\\u0621-\\u064a])/u.test(normalized);\nconst humanCommand = Boolean(commandMatch && !commandQuestion);\nconst yes = /^(?:نعم|اه|ايوه|موافق|تمام)[.!؟?]*$/u.test(normalized);\nconst cancel = /^(?:الغاء|لا|الغ)[.!؟?]*$/u.test(normalized);\nconst ai = /^(?:مسوده|مسوده للمراجعه|رد بالذكاء الاصطناعي)$/u.test(normalized);\nconst productReplyPending = ['confirm_web_name','awaiting_confirmation','awaiting_attribute',\n  'awaiting_choice','awaiting_product_selection','awaiting_quantity'].includes(intake.product_state);\nconst orderReplyPending = productReplyPending || ['more','delivery'].includes(intake.checkout_stage);\nconst reviewShortcut = !orderReplyPending && medicalState === 'offer' && /^[1١۱][؟?!.]*$/u.test(normalized);\nconst human = reviewShortcut || /^(?:الصيدلي|صيدلي)$/u.test(normalized);\nconst awaitingQuestion = medicalState === 'question_ai' || medicalState === 'question_human';\n// A short, explicit catalogue request ends an unfinished question entry.\nconst productForm = '(?:شراب|معلق|اقراص|قرص|كبسولات|كبسوله|حقن|امبول|فيال|لبوس|نقط|قطره|بخاخ|كريم|مرهم|جل|syrup|tablets?|capsules?|vial|injection|drops?|cream)';\nconst productStrength = '(?:[0-9٠-٩۰-۹]+(?:[.,٫][0-9٠-٩۰-۹]+)?\\\\s*(?:مجم|ملجم|مغ|جم|مل|mg|g|ml))';\nconst catalogueText = normalized.replace(/^(?:عايز|عاوز|اريد|محتاج|ابحث عن|دور على|عندكم|متوفر)\\s+/u,'');\nconst catalogueName = '[\\\\p{L}][\\\\p{L}\\\\p{M}\\\\p{N}-]*(?:\\\\s+[\\\\p{L}][\\\\p{L}\\\\p{M}\\\\p{N}-]*){0,2}';\nconst retryProductSearch = /^(?:(?:ابحث|اعد البحث|جرب|دور|حاول)(?:\\s+البحث)?(?:\\s+(?:مره\\s+اخري|مره\\s+تانيه|تاني|ثانيه|من جديد))?|اعاده البحث)[؟?!.]*$/u.test(normalized);\nconst hasCatalogueShape = new RegExp('^(?:'+catalogueName+'\\\\s+(?:'+productForm+'|'+productStrength+')|'+productForm+'\\\\s+'+catalogueName+')(?:\\\\s+(?:'+productForm+'|'+productStrength+'))?[؟?]?$','iu').test(catalogueText);\nconst asksAboutHealth = /[?؟\\n]|^(?:هل|ممكن|ماهو|ماهي|ايه|عندي|عنده|عندها|ينفع|استعمل|استخدم)(?:\\s|$)|(?:الم|وجع|كحه|حراره|اسهال|يرقان|حامل|اعراض|حساسيه|جرعه)(?=$|\\s)/u.test(normalized);\nconst leaveIntakeForProduct = awaitingQuestion && !commandMatch && !emergency && !medical &&\n  !pediatricUseQuestion && !symptomReport && ((hasCatalogueShape && !asksAboutHealth) || retryProductSearch);\nconst intakeQuestion = awaitingQuestion && !leaveIntakeForProduct && !yes && !cancel && !doctor && !pharmacistRequest && !humanCommand && !lookup ? text : '';\nconst questionText = commandMatch ? commandQuestion : intakeQuestion;\nconst mixedRequest = !emergency && !doctor && !commandMatch && !lookup && !awaitingQuestion\n  && /(?:^|[\\s،,.])(?:عاوز|عايز|اريد|محتاج|عندكم|ابحث عن|اطلب)\\s+[^؟?]+/u.test(normalized)\n  && /[؟?]|(?:^|\\s)و\\s*(?:هل|ما|ايه|اشرح|قل لي|اعطني)\\s/u.test(normalized)\n  && /استخدام|استعمال|ماده فعاله|الماده الفعاله|جرعه|ضغط الدم|اعراض|اسباب|ينفع|امن|يتعارض/u.test(normalized);\nreturn [{json:{...input, medicalState, orderReplyPending, retryProductSearch, leaveIntakeForProduct, medicalTopic, emergency, doctor, pharmacistRequest, humanCommand, yes, cancel, ai, human,\n  question:questionText, reviewId, requestedAI:!commandMatch && medicalState === 'question_ai',\n  isMedical: !mixedRequest && (!intakeQuestion || commandMatch || emergency) && Boolean(emergency || doctor || pharmacistRequest || symptomReport || generalSymptomQuestion || pediatricUseQuestion || usesFollowUp || pregnancyFollowUp || ingredientFollowUp || compositionName || combinedDrugDetails || otherDrugFollowUp || classFollowUp || medical || commandMatch || humanCommand || /^متابعة\\s*[:：]/u.test(text) || (medicalState && ((awaitingQuestion && !leaveIntakeForProduct) || ((!orderReplyPending || awaitingQuestion) && (yes || cancel)) || ai || human))),\n  canSubmit: Boolean(questionText && questionText.length <= 2000 && input.sessionId),\n  canCheck: Boolean(validReference && input.sessionId)\n}}];\n"
+      },
+      "id": "c12df96a-c7ae-44ba-b0f3-aab48451736f",
+      "name": "Check Medical Intake Before AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.isMedical }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "3c80db9f-ae84-483d-88f5-a9df21e3f147"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e616a6ea-a940-431c-924e-4dd4044e410d",
+      "name": "Medical Intake or Status?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2368,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.medicalState === \"offer\" || $json.leaveIntakeForProduct === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "58a4ecd1-ad0f-4a92-930f-e5fa462f6b7e"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4ee22885-82aa-4d4d-9beb-9b98e4adc78d",
+      "name": "Medical Review Shortcut Still Open?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2592,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyMedicalIntake @session_id=N'{{ String($json.sessionId || \"\").slice(0,200).replace(/'/g,\"''\") }}', @action='cancel';",
+        "options": {}
+      },
+      "id": "fb64f5c7-f507-421c-b7cc-65f3b64f45b7",
+      "name": "SQL - Clear Medical Review Shortcut",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        2816,
+        576
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const intake = ($('Check Medical Intake Before AI').isExecuted ? $('Check Medical Intake Before AI').first().json : $('Pharmacist Intake Input').first().json.intake);\nconst route = $input.first().json;\nconst medicalText = String(route.medicalText || '').trim();\nconst productRequest = medicalText && route.products?.length ? {...route,type:'drug_request'} : null;\nreturn [{json:{...intake,...(medicalText ? {originalMessage:medicalText} : {}),...(medicalText && intake.question ? {question:medicalText,canSubmit:Boolean(medicalText.length <= 2000 && intake.sessionId)} : {}),\n  productRequest}}];"
+      },
+      "id": "c109e962-819c-493d-bec2-8a9dba672e3f",
+      "name": "Prepare Medical Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2592,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "wgoN4AUtjFk2Lka9",
+          "cachedResultName": "10 - Customers - Medical Inquiry"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "361a2560-db92-4fd1-8bdd-8bef7029f7f2",
+      "name": "Call Medical Inquiry",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        2816,
+        384
+      ],
+      "notes": "Select 10 - Customers - Medical Inquiry after import."
+    },
+    {
+      "parameters": {
+        "jsCode": "const medical = $input.first().json;\nconst input = $('Prepare Medical Input').first().json;\nreturn [{json:{...medical,...(input.productRequest || {}),\n  reply:String(medical.reply || '').trim(),hasProductRequest:Boolean(input.productRequest)}}];"
+      },
+      "id": "73475c5e-3d83-49be-926e-82439e84549b",
+      "name": "Prepare Remaining Product Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3040,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.hasProductRequest }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "f8aff91b-2a33-47f7-953e-56de25d1abef"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4fb6793f-8a64-47d9-931c-bfa033cf5120",
+      "name": "Have Remaining Product Request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3264,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "855766e2-1430-48b4-ae1c-93bd3d6f41bd",
+      "name": "Pharmacist Intake Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        128,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.mode }}",
+                    "rightValue": "contact",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "b51082cd-8feb-45c2-8afd-9887258246db"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "contact"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.mode }}",
+                    "rightValue": "review",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "c13bef0b-3219-4d32-85f7-063c7346c78e"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "review"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.mode }}",
+                    "rightValue": "classified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "90d78d45-ef7e-4aa3-96dd-fd3952039fb1"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "classified"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "228d1e70-5f6b-40f5-adc1-240bb310fb72",
+      "name": "Select Pharmacist Intake Mode",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        352,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:$input.first().json.payload}];"
+      },
+      "id": "dc10de1e-3ef7-4be3-8b4d-c1225fa70070",
+      "name": "Read Contact Candidate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:$input.first().json.payload}];"
+      },
+      "id": "b0ea45f6-ed0e-4e67-9d9e-f5ba0ba044d4",
+      "name": "Read Review Candidate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:$input.first().json.payload}];"
+      },
+      "id": "10acff66-11ea-4649-ae57-595c0b415e3a",
+      "name": "Read Classified Medical Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2368,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Pharmacist Intake Input').first().json;\nconst {session,scopeNotices,policyReply} = input;\nreturn [{json:{route:'reply',payload:$input.first().json,session,scopeNotices,policyReply}}];"
+      },
+      "id": "1280f736-65aa-4c07-b449-dabd2a30a596",
+      "name": "Return Pharmacist Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3488,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Pharmacist Intake Input').first().json;\nconst {session,scopeNotices,policyReply} = input;\nconst payload = $input.first().json;\nreturn [{json:{route:'product',payload,session,scopeNotices,policyReply,medicalReply:payload.reply}}];"
+      },
+      "id": "24ca580c-bccd-4e56-bbe7-27d4bbb6224c",
+      "name": "Return Remaining Product Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3488,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Pharmacist Intake Input').first().json;\nreturn [{json:{route:'next',payload:input.incoming,intake:$('Check Medical Intake Before AI').first().json}}];"
+      },
+      "id": "89ed1348-ab5e-45eb-92d3-ca499eee5629",
+      "name": "Return For Product and Intent Routing",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3040,
+        576
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Check Medical Intake Before AI": {
+      "main": [
+        [
+          {
+            "node": "Medical Intake or Status?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Medical Intake or Status?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Medical Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Medical Review Shortcut Still Open?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Read Medical Intake": {
+      "main": [
+        [
+          {
+            "node": "Check Medical Intake Before AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Medical Review Shortcut Still Open?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Clear Medical Review Shortcut",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return For Product and Intent Routing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Medicine Alternative Request": {
+      "main": [
+        [
+          {
+            "node": "Medicine Alternative Requested?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Medicine Alternative Requested?": {
+      "main": [
+        [
+          {
+            "node": "Call Google Alternatives",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Read Medical Intake",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Medical Input": {
+      "main": [
+        [
+          {
+            "node": "Call Medical Inquiry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Medical Inquiry": {
+      "main": [
+        [
+          {
+            "node": "Prepare Remaining Product Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Remaining Product Request": {
+      "main": [
+        [
+          {
+            "node": "Have Remaining Product Request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Medical Phone Reply?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Save Customer Medical Contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Detect Medicine Alternative Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Save Customer Medical Contact": {
+      "main": [
+        [
+          {
+            "node": "Customer Medical Contact Handled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Medical Contact Handled?": {
+      "main": [
+        [
+          {
+            "node": "Build Medical Contact Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Detect Medicine Alternative Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pharmacist Intake Input": {
+      "main": [
+        [
+          {
+            "node": "Select Pharmacist Intake Mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Pharmacist Intake Mode": {
+      "main": [
+        [
+          {
+            "node": "Read Contact Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Review Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Classified Medical Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Contact Candidate": {
+      "main": [
+        [
+          {
+            "node": "Customer Medical Phone Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Review Candidate": {
+      "main": [
+        [
+          {
+            "node": "Detect Medicine Alternative Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Classified Medical Request": {
+      "main": [
+        [
+          {
+            "node": "Prepare Medical Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Medical Contact Receipt": {
+      "main": [
+        [
+          {
+            "node": "Return Pharmacist Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Google Alternatives": {
+      "main": [
+        [
+          {
+            "node": "Return Pharmacist Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have Remaining Product Request?": {
+      "main": [
+        [
+          {
+            "node": "Return Remaining Product Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Pharmacist Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Clear Medical Review Shortcut": {
+      "main": [
+        [
+          {
+            "node": "Return For Product and Intent Routing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "cee22743-69a0-4604-90d8-3eb588fa1202",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "UN6Jd46CHl0STq7b",
+  "tags": []
+}

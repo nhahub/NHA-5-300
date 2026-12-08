@@ -1,0 +1,1004 @@
+{
+  "name": "03 - Customers - Checkout Routing",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst text = String(input.originalMessage || '').normalize('NFKC').trim();\nconst normalize = value => value.replace(/[\\u064b-\\u065f\\u0670ـ]/gu,'')\n  .replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه')\n  .replace(/[٠-٩]/g,ch=>String(ch.charCodeAt(0)-1632))\n  .replace(/[۰-۹]/g,ch=>String(ch.charCodeAt(0)-1776));\nconst command = normalize(text).replace(/[؟?!.]+$/u,'').replace(/\\s+/g,' ').trim().toLowerCase();\nconst orderPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;\nconst result = (action, fields = {}) => [{json:{sessionId:input.sessionId,deliveryRequested:true,deliveryAction:action,...fields}}];\nconst usage = reply => result('help',{reply});\nif (input.feedbackAction) return result(input.feedbackAction,{\n  orderId:input.feedbackOrderId,feedbackMessageId:input.feedbackMessageId,complaintText:input.complaintText\n});\nif (input.altKind) return result('alt_contact',{orderId:input.altOrderId,altKind:input.altKind,altNumber:input.altNumber});\nif (['profile_use','profile_edit'].includes(input.deliveryProfileAction))\n  return result(input.deliveryProfileAction,{orderId:input.deliveryProfileOrderId});\nif (input.locationAction) return result(input.locationAction,{locationToken:input.locationToken});\nif (input.location) return result('location',input.location);\nconst customerName = String(input.customer_name || input.customerName || '').trim().slice(0,160);\nif (/^(?:نعم|اه|ايوه|موافق|تمام|صح|yes|لا|لاء|no|مش ده)$/u.test(command)) {\n  const declined = /^(?:لا|لاء|no|مش ده)$/u.test(command);\n  return [{json:{...input,deliveryRequested:false,confirmationText:declined ? 'لا' : 'نعم',customerName}}];\n}\n\nif (/^(?:(?:عايز|عاوز|اريد|ممكن|ابدأ|ابدا|اطلب|طلب)\\s+)?(?:دليفري|ديلفري|ديليفري|توصيل|delivery)$/iu.test(command)) {\n  return result('start');\n}\nif (/^(?:(?:لو سمحت|من فضلك)\\s+)?(?:ابعت|ابعتي|ابعث|ارسل|ارسلي|ابدا ارسال)\\s+(?:الطلب|الطلبات|الاوردر|الاوردرات|طلبي|طلباتي)(?:\\s+(?:لو سمحت|من فضلك))?$/u.test(command)) {\n  return result('start');\n}\nif (/^(?:الغاء|الغي|الغ) (?:الدليفري|الديلفري|التوصيل|مسوده الطلب)$/u.test(command)) {\n  return result('cancel_draft');\n}\nconst track = command.match(/^(?:متابعه|حاله|تتبع) (?:الطلب|الاوردر)(?=$|[\\s:])(?:[\\s:]+(.+))?$/u);\nconst confirm = command.match(/^تاكيد (?:الطلب|الاوردر)(?=$|[\\s:])(?:[\\s:]+(.+))?$/u);\nif (track || confirm) {\n  const number = String((track || confirm)[1] || '').trim();\n  if (track && /^(?:01\\d{9}|3\\d{6}|050\\d{7})_\\d{2}-\\d{1,2}-\\d{1,2}__\\d{2}-\\d{2}(?:_\\d{1,8})?$/u.test(number))\n    return result('track_public',{publicReference:number});\n  if (!orderPattern.test(number)) {\n    return usage(track ? 'اكتب متابعة الطلب وبعدها رقم الطلب اللي ظهر بعد التسجيل.'\n      : 'اكتب تأكيد الطلب وبعدها رقم المراجعة اللي ظهر بعد إرسال بيانات التوصيل.');\n  }\n  return result(track ? 'track' : 'confirm',{orderId:number});\n}\nreturn [{json:{...input,deliveryRequested:false}}];"
+      },
+      "id": "0fe09dd7-1ba6-493c-8867-5db880f6c674",
+      "name": "Detect Delivery Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3728,
+        1392
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.deliveryRequested === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "da2912af-bc1a-48eb-a73b-4d9b7f9a11fe"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "270ca91e-48f8-4960-9e80-e3721cc97831",
+      "name": "Delivery Requested?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3952,
+        1392
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "X0jm8HRBgjIc0EKv",
+          "cachedResultName": "12 - Customers - Delivery Checkout"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "0cb53015-5468-43d1-9ab0-6e7a903380f9",
+      "name": "Call Delivery",
+      "notesInFlow": true,
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        5744,
+        1120
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Select 12 - Customers - Delivery Checkout after import."
+    },
+    {
+      "parameters": {
+        "jsCode": "const root = $input.first().json;\nlet result = Array.isArray(root) ? root[0] : root;\nif (Array.isArray(result?.recordset)) result=result.recordset[0] || result;\nresult = result || {};\nif (result.deliveryHandled === false) {\n  return [{json:{...$('Detect Delivery Request').first().json,deliveryHandled:false}}];\n}\nreturn [{json:{reply:result.reply || 'تعذّر تشغيل خطوة التوصيل. سلتك محفوظة. كود المتابعة: DLV-WORKFLOW.',deliveryDiagnostic:result.deliveryDiagnostic || (result.reply ? undefined : {code:'DLV-WORKFLOW', error:result.error}),feedbackOrderId:result.feedbackOrderId,complaintPrompt:result.complaintPrompt,choices:result.choices,choiceOrderId:result.choiceOrderId,\n showCheckoutQueue:result.showCheckoutQueue,pending_drugs_json:result.pending_drugs_json,\n requestLocation:result.requestLocation,removeLocationKeyboard:result.removeLocationKeyboard}}];"
+      },
+      "id": "61d06e26-cef6-438e-a017-3d929e37642e",
+      "name": "Format Delivery Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5968,
+        1488
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.deliveryHandled !== false }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "d7217568-0ecd-4318-b883-0b8fc89bf2e2"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "89eab8fb-0095-4844-b25c-70a71532ecc7",
+      "name": "Delivery Handled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6192,
+        1488
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.confirmationText) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "233fbcce-1e59-4814-8d03-dc9f1c1d19bc"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d48f090f-706d-47c9-8c15-50002b4b7699",
+      "name": "Context Needed for Yes or No?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4176,
+        1456
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nDECLARE @sid NVARCHAR(200)=N'{{ String($(\"Checkout Routing Input\").first().json.sessionId||\"\").slice(0,200).replace(/'/g,\"''\") }}';\nSELECT\n    @sid AS session_id,\n    ISNULL(CONVERT(VARCHAR(16),cs.session_revision,2),'missing') AS session_revision,\n    ISNULL(cs.product_name,N'') AS product_name,\n    ISNULL(cs.candidates_json,N'[]') AS candidates_json,\n    ISNULL(cs.candidate_product_ids,N'[]') AS candidate_product_ids,\n    ISNULL(cs.candidate_product_names,N'[]') AS candidate_product_names,\n    ISNULL(cs.last_question,N'') AS last_question,\n    ISNULL(cs.conversation_state,N'idle') AS conversation_state,\n    cs.selected_product_id,\n    ISNULL(cs.selected_product_name,N'') AS selected_product_name,\n    ISNULL(cs.pending_drugs_json,N'[]') AS pending_drugs_json,\n    ISNULL(cs.confirmed_products_json,N'[]') AS confirmed_products_json,\n    cs.delivery_checkout_stage,\n    N'' AS recent_history\nFROM (SELECT @sid AS session_id) seed\nLEFT JOIN [workflow].[dbo].ChatSessions cs ON cs.session_id=seed.session_id;",
+        "options": {}
+      },
+      "id": "49ad7ec1-de00-434c-8271-68150afb5d70",
+      "name": "Load Yes or No Context",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        4400,
+        1264
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const session = $('Load Yes or No Context').first().json;\nconst input = $('Detect Delivery Request').first().json;\nconst confirmationText = input.confirmationText;\nconst output = $input.first()?.json || {};\nif (session.error || output.error)\n return [{json:{...input,deliveryRequested:false,contextReadError:true}}];\nconst location = Array.isArray(output) ? output[0] : output.recordset?.[0] ?? output;\nconst state = session.conversation_state;\nif (['awaiting_confirmation','confirm_web_name','awaiting_quantity'].includes(state) &&\n    session.product_name && confirmationText) {\n  return [{json:{type:'drug_request',text:confirmationText,confirmationText,confirmationSession:session}}];\n}\nconst locationToken = String(location?.order_id ?? '');\nif ((location?.accepted === true || Number(location?.accepted) === 1) &&\n    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(locationToken)) {\n  return [{json:{...input,deliveryRequested:true,locationToken,\n    deliveryAction:confirmationText === 'نعم' ? 'loc_accept' : 'loc_edit'}}];\n}\nconst checkout = ['more','delivery'].includes(session.delivery_checkout_stage) &&\n  ['idle','confirmed'].includes(state);\nconst emptyPending = /^\\s*(?:\\[\\s*\\])?\\s*$/u.test(String(session.pending_drugs_json ?? ''));\nlet cart = null;\ntry { cart = JSON.parse(session.confirmed_products_json || '[]'); } catch {}\nconst readyForCheckout = checkout && emptyPending && Array.isArray(cart) && cart.length > 0;\nreturn [{json:{...input,deliveryRequested:readyForCheckout,\n  ...(readyForCheckout ? {deliveryAction:confirmationText === 'نعم' ? 'choice_yes' : 'choice_no'} : {})}}];"
+      },
+      "id": "bceff78f-9ec3-40c5-856b-7937c2bb62db",
+      "name": "Resolve Yes or No Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4848,
+        1456
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.confirmationSession) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "cd11d708-eaf7-4909-adad-6c1315faacd1"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c69c9cfc-75e2-4f7d-ab4d-b5d3f43d3c72",
+      "name": "Product Confirmation Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5296,
+        1552
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.deliveryRequested === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "b6997639-b62f-40ae-9ce7-238af9f1243b"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e0893c60-a52a-4b59-8bb6-a93c9e122179",
+      "name": "Checkout Confirmation Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5520,
+        1456
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyDeliveryCheckout\n @session_id=N'{{ String($json.sessionId || \"\").slice(0,200).replace(/'/g,\"''\") }}',\n @action='details_context';",
+        "options": {}
+      },
+      "id": "79fa413b-53ac-4db8-a44b-80f5c995b9f2",
+      "name": "Load Delivery Details Context",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        5072,
+        1936
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first()?.json || {};\nconst state = (Array.isArray(raw) ? raw[0] : Array.isArray(raw.recordset) ? raw.recordset[0] : raw) || raw;\nconst input = $('Detect Delivery Request').first().json;\nlet text = String(input.originalMessage || '').normalize('NFKC').trim();\nconst heading = /^(?:بيانات (?:العميل|التوصيل|الدليفري|الدليفرى)\\s*[:：]\\s*)/u;\nconst labelled = /^(?:الاسم|اسمي|العنوان|عنواني|رقم الموبايل|الموبايل|رقم الأرضي|الأرضي|رقم التليفون|رقم التواصل|رقم الهاتف|واتساب|رقم الواتساب|رقم الواتس)\\s*[:：]/imu;\nif (state.result !== 'active_details') {\n  const clearlyDelivery = heading.test(text) || /^(?:الاسم|اسمي|العنوان|عنواني|رقم الموبايل|الموبايل|رقم الأرضي|الأرضي)\\s*[:：]/imu.test(text);\n  if (state.result === 'no_details_order' && clearlyDelivery) return [{json:{...input,deliveryRequested:true,\n    deliveryAction:'help',reply:'اكتب دليفري لبدء طلب توصيل، وبعدها ابعت بياناتك.'}}];\n  return [{json:input}];\n}\nconst digits = s => String(s || '').replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))\n  .replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776));\nconst phoneFormat = /^(?:0|20|0020|\\+20)(?:1\\d{9}|50\\d{7})$/u;\nconst stripPhone = s => digits(s).trim().replace(/[\\s()-]/gu,'');\nconst nameFormat = /^[\\p{L}\\p{M}][\\p{L}\\p{M} .'’\\-]{1,159}$/u;\nconst addressFormat = /(?:^|\\s)(?:شارع|ش\\.|حارة|حاره|عمارة|عماره|شقة|شقه|الدور|برج|بجوار|أمام|امام|محافظة|محافظه|قرية|قريه|ميدان|منطقة|منطقه)(?=\\s|$)/u;\nconst details = {orderId:state.order_id};\nconst reviewingProfile = state.status === 'draft' && ['confirm','edit'].includes(state.profile_state);\nconst setName = value => {const clean=value.trim();if (nameFormat.test(clean) && !symptom.test(normalize(clean))) details.customerName=clean;};\nconst setAddress = value => {\n  const clean=value.trim();\n  if (clean.length>=5 && clean.length<=300 && !symptom.test(normalize(clean))) details.address=clean;\n};\nconst setPhone = value => {\n  if (!value.trim()) return;\n  const clean=stripPhone(value);\n  if (phoneFormat.test(clean)) details.phone='0'+clean.replace(/^(?:\\+20|0020|20|0)/u,'');\n  else details.phoneInvalid=true;\n};\nconst setWhatsApp = value => {\n  const clean=stripPhone(value);\n  const words=normalize(value.trim());\n  if (!value.trim() || /^(?:لا يوجد|بدون|اختياري|-)$/u.test(words)) details.altKind='none';\n  else if (/^(?:نفس الرقم|نفس رقم التليفون|نفس رقم الموبايل|نفسه)$/u.test(words)) details.altKind='same';\n  else if (/^(?:0|20|0020|\\+20)1\\d{9}$/u.test(clean)) {\n    details.altKind='whatsapp';\n    details.altNumber='0'+clean.replace(/^(?:\\+20|0020|20|0)/u,'');\n  } else details.altInvalid=true;\n};\nconst combined = heading.test(text);\nconst normalize=value=>value.replace(/[\\u064b-\\u065f\\u0670ـ]/gu,'').replace(/[أإآ]/gu,'ا').replace(/ى/gu,'ي').replace(/ة/gu,'ه');\nconst policyHint=normalize(text);\nconst locationPending = state.status === 'draft' &&\n  (state.location_pending === true || Number(state.location_pending) === 1);\nconst governorateAddress = /^(?:محافظه\\s+)?(?:الدقهليه|القاهره|الجيزه|الاسكندريه|القليوبيه|الشرقيه|الغربيه|المنوفيه|البحيره|كفر الشيخ|دمياط|بورسعيد|السويس|الاسماعيليه|الفيوم|بني سويف|المنيا|اسيوط|سوهاج|قنا|الاقصر|اسوان|مطروح|البحر الاحمر|الوادي الجديد|شمال سيناء|جنوب سيناء)\\s*[:：،,]\\s*(?=[^؟?\\r\\n]*\\p{L})\\S[^؟?\\r\\n]+$/u;\n\nconst symptom=/^(?:(?:عندي|عندى|عنده|عندها|بحس ب|بعاني من|اعاني من)\\s+)?(?:ال)?(?:الم|وجع|شد عضلي|تورم|تنميل|سخونيه|حراره|صداع|كحه|سعال|دوخه|قيء|اسهال|ضيق نفس)(?=$|[^\\p{L}])/u;\nif (!combined && !labelled.test(text) && (symptom.test(policyHint) ||\n    /^(?:هل|ممكن|ايه|ما هي|ما هو|ينفع|عندي|بعاني من|محتاج علاج|عايز علاج)\\s/u.test(policyHint)))\n  return [{json:input}];\nconst asksPolicy = /[؟?]|^(?:هل|ايه|امتي|متي|كام|ازاي|كم|ممكن|what|when|how)\\s/iu.test(policyHint) ||\n  /بياخد|بيوصل|بكام|مواعيد العمل|سياسه/u.test(policyHint);\nconst policySubject = /استرجاع|استرداد|استبدال|مرتجع|توصيل|دليفري|شحن|تكلفه|دفع|خدمه العملاء|شكوي|تامين|تفتحوا|مواعيد|discount|refund|delivery|return|hours/iu;\nif (!combined && !labelled.test(text) && asksPolicy && policySubject.test(policyHint))\n  return [{json:input}];\n\ntext = text.replace(heading,'').trim();\nconst parts = text.split(/\\||\\r?\\n/u).map(s=>s.trim());\nif (parts.some(part=>labelled.test(part))) {\n  for (const part of parts) {\n    const field = part.match(/^([^:：]+)\\s*[:：]\\s*(.*)$/u);\n    if (!field) continue;\n    const label=field[1].trim(), value=field[2];\n    if (/^(?:الاسم|اسمي)$/u.test(label)) setName(value);\n    else if (/^(?:العنوان|عنواني)$/u.test(label)) setAddress(value);\n    else if (/^(?:واتساب|رقم الواتساب|رقم الواتس)$/u.test(label)) setWhatsApp(value);\n    else if (labelled.test(label+':')) setPhone(value);\n  }\n} else if (parts.length>=2 && (combined || text.includes('|') || phoneFormat.test(stripPhone(parts[1])))) {\n  setName(parts[0]);setPhone(parts[1]);\n  if (!text.includes('|') && parts.length>=4) {\n    setWhatsApp(parts[2]);\n    setAddress(parts.slice(3).join('، '));\n  } else if (parts.length>2) setAddress(parts.slice(2).join('، '));\n} else if (/^[+0-9٠-٩۰-۹()\\s-]+$/u.test(text) && /[0-9٠-٩۰-۹]/u.test(text)) {\n  if (stripPhone(text).replace(/^\\+/u,'').length>=7) setPhone(text);\n} else if (addressFormat.test(text) ||\n    (locationPending && governorateAddress.test(normalize(text)) &&\n      !/(?:^|[^ء-ي])(?:مجم|ملجم|مغ|جرعه|اقراص|كبسولات|دواء)(?=$|[^ء-ي])/u.test(normalize(text)))) {\n  setAddress(text);\n} else {\n  const nameAndPhone = text.match(/^(.+?)\\s+([+0-9٠-٩۰-۹][0-9٠-٩۰-۹()\\s-]*)$/u);\n  if (nameAndPhone && nameFormat.test(nameAndPhone[1])) {\n    const possiblePhone = stripPhone(nameAndPhone[2]);\n    // Short trailing numbers often denote a strength or a pack size.\n    if (!/^(?:0|20|0020|\\+20)(?:1\\d{3,}|50\\d{3,})$/u.test(possiblePhone)) return [{json:input}];\n    setName(nameAndPhone[1]);setPhone(nameAndPhone[2]);\n  } else if (reviewingProfile && !/[؟?!]/u.test(text)) {\n    const nameWords = policyHint.trim().split(/\\s+/u);\n    const firstNames = /^(?:احمد|محمد|محمود|مصطفي|ابراهيم|اسلام|اسماعيل|خالد|عمر|عمرو|علي|يوسف|ياسر|ياسين|حسن|حسين|عبدالله|عبد|كريم|سيد|طارق|تامر|شريف|هاني|هشام|ايمن|ايهاب|وليد|مروان|مريم|فاطمه|اسماء|ايمان|هبه|ساره|سلمي|ندي|نهي|نور|نورهان|دينا|رانيا|منه|منال|اسراء|هدي|مني|اميره|ملك|حنان|ياسمين)$/u;\n    const nonName = /^(?:عايز|عاوز|اريد|عنده|عندها|عندي|محتاج|محتاجه|علاج|جرعه|دواء|دوا|قرص|اقراص|كبسول|كبسولات|شريط|شراب|معلق|علبه|عبوه|حقنه|مجم|شكرا)$/u;\n    if (nameWords.length >= 2 && nameWords.length <= 5 && firstNames.test(nameWords[0]) &&\n        nameWords.every(word => /^[\\p{Script=Arabic}]{2,}$/u.test(word) && !nonName.test(word))) setName(text);\n  }\n}\nif (details.altInvalid) return [{json:{...input,deliveryRequested:true,deliveryAction:'help',\n  reply:'راجع رقم واتساب، أو اكتب «نفس الرقم» أو «لا يوجد». ابعت البيانات مرة تانية بالترتيب.'}}];\nif (Object.keys(details).length === 1) {\n  if (combined || parts.some(part=>labelled.test(part)))\n    return [{json:{...input,deliveryRequested:true,deliveryAction:'help',\n      reply:'اكتب البيانات بصيغة «الاسم: …»، «رقم الموبايل: …»، أو «العنوان: الشارع ورقم العمارة».'}}];\n  return [{json:input}];\n}\nconst nameOnly = reviewingProfile && details.customerName && Object.keys(details).length === 2;\nreturn [{json:{...input,...details,deliveryRequested:true,deliveryAction:nameOnly?'profile_name':'details'}}];"
+      },
+      "id": "27834572-9d20-4b1e-9ea1-cf52a1a8c16d",
+      "name": "Parse Partial Delivery Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5296,
+        2032
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.deliveryRequested === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "9b347e9c-757a-40b0-9f3c-c44381b7a84e"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dcc3e6a0-b09c-4c57-88ce-db62cbee3c27",
+      "name": "Delivery Details Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5520,
+        2032
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "f4d7b788-7282-405f-8fe5-ca5ca6ea31ac",
+      "name": "Checkout Routing Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        3504,
+        1392
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{route:'reply',payload:$input.first().json}}];"
+      },
+      "id": "99d829f5-9f20-4807-824a-807c08a1885c",
+      "name": "Return Checkout Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6416,
+        1440
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{route:'product',payload:$input.first().json}}];"
+      },
+      "id": "147ca1e8-eabe-480c-9b4e-5d21d40f62e1",
+      "name": "Return Product Confirmation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5520,
+        1648
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{route:'next',payload:$input.first().json}}];"
+      },
+      "id": "b76d063b-702f-458b-b0d7-1a5c9074696b",
+      "name": "Return Unhandled Checkout",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6416,
+        1648
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{route:'phone',payload:$input.first().json}}];"
+      },
+      "id": "f5c2a30e-6cf8-4b32-8c42-01594d75c8b1",
+      "name": "Return For Phone Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5744,
+        2080
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyCustomerQuestion\n @session_id=N'{{ /^tg-customer:[1-9][0-9]{0,15}$/.test($('Checkout Routing Input').first().json.sessionId || '') ? $('Checkout Routing Input').first().json.sessionId : '' }}',\n @action='loc_text',\n @value='{{ $('Detect Delivery Request').first().json.confirmationText === \"نعم\" ? \"loc_accept\" : \"loc_edit\" }}';",
+        "options": {}
+      },
+      "id": "0f4f202f-b9c1-48f5-9468-fdaba2c5aede",
+      "name": "Load Address Confirmation Choice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        4624,
+        1360
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "978a4328-f101-540c-bee4-f6027c49744d",
+              "leftValue": "={{ $json.contextReadError === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "839c67e9-11be-4cbc-8ae1-c805dd42a51d",
+      "name": "Checkout Context Unavailable?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5072,
+        1456
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{route:'reply',payload:{reply:'تعذّر تحميل سياق الاختيار. جرّب الرد مرة تانية. DLV-CONTEXT'}}}];"
+      },
+      "id": "96b70deb-d8f1-4ec1-b184-344adbc493a8",
+      "name": "Return Retryable Context Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5296,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "12cc0d67-08ed-4a92-9647-a9bc8ae504a0",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4f93ee19-6645-4fbf-8193-a8ac54db5d95",
+      "name": "Capture handled error - Load Yes or No Context",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4624,
+        1072
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'03', @stage=N'Load Yes or No Context', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "5b5f71c7-c10f-4018-9fe6-4b25459c4266",
+      "name": "Record handled error - Load Yes or No Context",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        4848,
+        1072
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9a45978b-a326-4f97-b161-4b90beb2791a",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f4a15bac-e707-432b-9fd8-9fb55071761b",
+      "name": "Capture handled error - Load Address Confirmation Choice",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4848,
+        1264
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'03', @stage=N'Load Address Confirmation Choice', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "25449511-83dc-4b55-977f-0e2b12da2635",
+      "name": "Record handled error - Load Address Confirmation Choice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        5072,
+        1264
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f5c0fcbd-b624-4e18-9abd-aed6c9d57dab",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d0edbf4a-f99a-47c1-98f1-430c182829db",
+      "name": "Capture handled error - Load Delivery Details Context",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5296,
+        1840
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'03', @stage=N'Load Delivery Details Context', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "e7fcb820-bcce-4d5b-9065-0ff62aacb635",
+      "name": "Record handled error - Load Delivery Details Context",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        5520,
+        1840
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8b78ed39-4567-4f55-8dbd-17c40ae6a5c5",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "997cd3d9-6743-46fa-813b-dd532502f226",
+      "name": "Capture handled error - Call Delivery",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5968,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'03', @stage=N'Call Delivery', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "65b53c1a-08e8-4249-906c-69a4a4964eb5",
+      "name": "Record handled error - Call Delivery",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        6192,
+        928
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Detect Delivery Request": {
+      "main": [
+        [
+          {
+            "node": "Delivery Requested?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Requested?": {
+      "main": [
+        [
+          {
+            "node": "Call Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Context Needed for Yes or No?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Delivery": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - Call Delivery",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Delivery Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Delivery Response": {
+      "main": [
+        [
+          {
+            "node": "Delivery Handled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context Needed for Yes or No?": {
+      "main": [
+        [
+          {
+            "node": "Load Yes or No Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load Delivery Details Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Yes or No Context": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - Load Yes or No Context",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Load Address Confirmation Choice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Yes or No Context": {
+      "main": [
+        [
+          {
+            "node": "Checkout Context Unavailable?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Confirmation Active?": {
+      "main": [
+        [
+          {
+            "node": "Return Product Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Checkout Confirmation Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checkout Confirmation Active?": {
+      "main": [
+        [
+          {
+            "node": "Call Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Unhandled Checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Delivery Details Context": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - Load Delivery Details Context",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Parse Partial Delivery Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Partial Delivery Details": {
+      "main": [
+        [
+          {
+            "node": "Delivery Details Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Details Ready?": {
+      "main": [
+        [
+          {
+            "node": "Call Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return For Phone Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checkout Routing Input": {
+      "main": [
+        [
+          {
+            "node": "Detect Delivery Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Handled?": {
+      "main": [
+        [
+          {
+            "node": "Return Checkout Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Unhandled Checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Address Confirmation Choice": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - Load Address Confirmation Choice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Resolve Yes or No Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Checkout Context Unavailable?": {
+      "main": [
+        [
+          {
+            "node": "Return Retryable Context Failure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Product Confirmation Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - Load Yes or No Context": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - Load Yes or No Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - Load Address Confirmation Choice": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - Load Address Confirmation Choice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - Load Delivery Details Context": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - Load Delivery Details Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - Call Delivery": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - Call Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "2a5d7435-3f8f-431e-9b07-21e8dccef0ce",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "XZyw2L8HJJfiB6sk",
+  "tags": []
+}

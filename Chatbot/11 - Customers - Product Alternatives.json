@@ -1,0 +1,250 @@
+{
+  "name": "11 - Customers - Product Alternatives",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nDECLARE @sid NVARCHAR(200)=N'{{ String($json.sessionId || \"\").slice(0,200).replace(/'/g,\"''\") }}';\nDECLARE @term NVARCHAR(120)=N'{{ String($json.alternativeTerm || \"\").slice(0,120).replace(/'/g,\"''\") }}';\nDECLARE @blocked BIT={{ $json.needsPharmacist === true ? 1 : 0 }};\nDECLARE @id BIGINT = NULL;\nDECLARE @pattern NVARCHAR(250);\nDECLARE @active_name NVARCHAR(300) = NULL;\nDECLARE @active_state NVARCHAR(60) = NULL;\nIF @term = N'' AND @sid <> N'' AND @blocked = 0\nBEGIN\n    SELECT @active_name = product_name,\n           @active_state = conversation_state,\n           @id = CASE WHEN conversation_state IN (N'awaiting_quantity',N'confirmed')\n                      THEN selected_product_id ELSE NULL END\n    FROM [workflow].[dbo].ChatSessions\n    WHERE session_id = @sid AND conversation_state IN\n          (N'confirm_web_name',N'awaiting_attribute',N'awaiting_choice',\n           N'awaiting_product_selection',N'awaiting_confirmation',N'awaiting_quantity',N'confirmed');\nEND;\nIF @term <> N'' AND LEN(@term) <= 10 AND @term NOT LIKE N'%[^0-9]%'\n    SET @id = CONVERT(BIGINT,@term);\n\n-- Try the supplied name first. A leading Arabic preposition is peeled\n-- only when the catalogue has no match for the name as written.\nDECLARE @matches INT = 0;\nSELECT TOP (0) CONVERT(DECIMAL(38,0),product_id) AS product_id, product_name_ar, product_name_en, product_scientific_name\nINTO #Original FROM [stock].[dbo].Products;\nDECLARE @attempt INT = 0;\nWHILE @attempt < 2 AND @matches = 0\nBEGIN\n    SET @pattern=REPLACE(REPLACE(REPLACE(REPLACE(@term,N'~',N'~~'),N'%',N'~%'),N'_',N'~_'),N'[',N'~[');\n    INSERT INTO #Original (product_id, product_name_ar, product_name_en, product_scientific_name)\n    SELECT TOP (9) p.product_id, p.product_name_ar, p.product_name_en, p.product_scientific_name\n    FROM [stock].[dbo].Products p\n    WHERE @blocked = 0 AND p.product_id > 0\n      AND (\n        (@id IS NOT NULL AND p.product_id = @id)\n        OR (@id IS NULL AND @term <> N'' AND (\n            LTRIM(RTRIM(p.product_name_ar)) COLLATE Arabic_CI_AI = @term\n            OR LTRIM(RTRIM(p.product_name_en)) COLLATE Arabic_CI_AI = @term\n            OR LTRIM(p.product_name_ar) COLLATE Arabic_CI_AI LIKE @pattern + N' %' ESCAPE N'~'\n            OR LTRIM(p.product_name_en) COLLATE Arabic_CI_AI LIKE @pattern + N' %' ESCAPE N'~'\n        ))\n      )\n    ORDER BY CASE WHEN LTRIM(RTRIM(p.product_name_ar)) COLLATE Arabic_CI_AI = @term\n                      OR LTRIM(RTRIM(p.product_name_en)) COLLATE Arabic_CI_AI = @term THEN 0 ELSE 1 END,\n             p.product_name_ar, p.product_id;\n    SET @matches = @@ROWCOUNT;\n    IF @matches > 0 OR @id IS NOT NULL OR LEFT(@term,1) <> N'ل' OR LEN(@term) < 4 BREAK;\n    SET @term = SUBSTRING(@term,2,120);\n    SET @attempt = @attempt + 1;\nEND;\n\nIF (SELECT COUNT(*) FROM #Original WHERE LTRIM(RTRIM(product_name_ar)) COLLATE Arabic_CI_AI = @term\n       OR LTRIM(RTRIM(product_name_en)) COLLATE Arabic_CI_AI = @term) = 1\n    DELETE FROM #Original WHERE NOT (\n        ISNULL(LTRIM(RTRIM(product_name_ar)),N'') COLLATE Arabic_CI_AI = @term\n        OR ISNULL(LTRIM(RTRIM(product_name_en)),N'') COLLATE Arabic_CI_AI = @term\n    );\n\nSELECT N'original' AS row_kind, product_id, product_name_ar, product_name_en, product_scientific_name\nFROM #Original\nUNION ALL\nSELECT N'candidate', matched.product_id, matched.product_name_ar, matched.product_name_en, matched.product_scientific_name\nFROM #Original AS o\nCROSS APPLY (\n    SELECT TOP (150) p.product_id, p.product_name_ar, p.product_name_en, p.product_scientific_name\n    FROM [stock].[dbo].Products AS p\n    WHERE p.product_id > 0 AND p.product_id <> o.product_id\n      AND LOWER(LTRIM(RTRIM(p.product_scientific_name))) COLLATE Latin1_General_BIN2 =\n          LOWER(LTRIM(RTRIM(o.product_scientific_name))) COLLATE Latin1_General_BIN2\n    ORDER BY p.product_name_ar, p.product_id\n) AS matched\nWHERE (SELECT COUNT(*) FROM #Original) = 1\n  AND NULLIF(LTRIM(RTRIM(o.product_scientific_name)),N'') IS NOT NULL\nUNION ALL\nSELECT N'active_context', @id, @active_name, @active_state, NULL\nWHERE NULLIF(LTRIM(RTRIM(@active_name)),N'') IS NOT NULL;\nDROP TABLE #Original;\n",
+        "options": {}
+      },
+      "id": "0066606c-7d1d-40da-bd2b-ffe073024b42",
+      "name": "SQL - Find Original and Related Products",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        448,
+        -160
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const request = $('Alternative Input').first().json;\nconst rows = $input.all().map(item => item.json);\nconst valid = row => Number.isSafeInteger(Number(row.product_id)) && Number(row.product_id) > 0;\nconst label = row => String(row.product_name_ar || row.product_name_en || '').trim();\nconst key = value => String(value || '').trim().toLowerCase();\nconst usable = rows.filter(row => valid(row) && label(row));\nconst originals = usable.filter(row => row.row_kind === 'original');\nconst pharmacist = 'لو تحب تسأل الصيدلي عن البديل المناسب، اكتب «أريد الصيدلي».';\nconst result = reply => [{json:{searchGoogleForAlternatives:false,alternative_candidates:[],reply}}];\n\nif (request.needsPharmacist) return result(pharmacist);\nif (rows.some(row => row.error)) return result('تعذّر قراءة الأصناف حاليًا. ' + pharmacist);\nconst active = rows.find(row => row.row_kind === 'active_context' && row.product_name_ar);\nif (!originals.length && active) {\n  const activeName = String(active.product_name_ar).trim();\n  const state = String(active.product_name_en || '');\n  if (state === 'confirm_web_name' || state === 'awaiting_confirmation') {\n    return result(`بتسأل عن بديل ${activeName}. أكد الصنف من السؤال السابق بنعم أو لا، وبعدها اكتب البديل.`);\n  }\n  if (['awaiting_attribute','awaiting_choice','awaiting_product_selection'].includes(state)) {\n    return result(`بتسأل عن بديل ${activeName}. اختار الشكل أو التركيز من القائمة السابقة، وبعد تأكيد الصنف اكتب البديل.`);\n  }\n  return result(`بتسأل عن بديل ${activeName}. تعذر التحقق من الصنف المحدد في الكتالوج. ` + pharmacist);\n}\nif (!originals.length) return result('اكتب اسم الصنف الكامل بالتركيز والشكل أو كوده، مثل بديل كود 1234.');\nif (originals.length > 1) {\n  const choices = originals.slice(0, 8).map(row => `• ${label(row)} (كود ${row.product_id})`);\n  return result(['محتاج تحدد الصنف الأصلي. اكتب «بديل كود» وبعدها كود الصنف اللي تقصده.', ...choices].join('\\n'));\n}\n\nconst original = originals[0];\nconst ingredient = String(original.product_scientific_name || '').trim();\nif (!/\\p{L}{3}/u.test(ingredient) || /^(?:unknown|none|null|n\\/a|غير معروف|غير محدد|لا يوجد)$/iu.test(ingredient)) {\n  return result(`الاسم العلمي لـ«${label(original)}» غير مسجّل بوضوح في قاعدة البيانات. ` + pharmacist);\n}\nconst candidates = usable.filter(row => row.row_kind === 'candidate' && key(row.product_scientific_name) === key(ingredient));\nconst englishLabel = String(original.product_name_en || '').trim().normalize('NFKC')\n  .replace(/[٠-٩]/g,ch=>String(ch.charCodeAt(0)-1632)).replace(/[۰-۹]/g,ch=>String(ch.charCodeAt(0)-1776));\nif (!/[a-z]/i.test(englishLabel) || /[\\u0600-\\u06ff]/u.test(englishLabel)) {\n  return result(`الاسم الإنجليزي للصنف ${label(original)} غير متاح في قاعدة البيانات. ` + pharmacist);\n}\nconst searchName = englishLabel.replace(/[^a-z0-9 .+/%-]/gi,' ').replace(/\\s+/g,' ').trim().slice(0,125);\nconst queryIngredient = /[a-z]/i.test(ingredient) && !/[\\u0600-\\u06ff]/u.test(ingredient)\n  ? ingredient.replace(/[^a-z0-9 +./%-]/gi,' ').replace(/\\s+/g,' ').trim().slice(0,150) : '';\nconst googleAlternativeQuery = [searchName,queryIngredient,'medicine alternatives equivalent brands Egypt']\n  .filter(Boolean).join(' ');\nreturn [{json:{searchGoogleForAlternatives:true,googleAlternativeQuery,\n  originalName:label(original), originalId:Number(original.product_id),\n  originalNames:[original.product_name_ar, original.product_name_en], candidates}}];\n"
+      },
+      "id": "5317b8d3-5900-49aa-b7b5-46697c65d66e",
+      "name": "Prepare Google Alternative Search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.searchGoogleForAlternatives }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9e2e8bb2-86ea-4d50-ad8a-6df0ec08c6b1",
+      "name": "Ready to Search Google for Alternatives?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://searxng:8080/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.googleAlternativeQuery }}"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "categories",
+              "value": "general"
+            },
+            {
+              "name": "language",
+              "value": "en"
+            },
+            {
+              "name": "pageno",
+              "value": "1"
+            },
+            {
+              "name": "engines",
+              "value": "google"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000
+        }
+      },
+      "id": "74d25780-2156-4520-9b34-fc3e8b7967b2",
+      "name": "SearXNG - Google Medicine Alternatives",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "position": [
+        1120,
+        -240
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const context = $('Prepare Google Alternative Search').first().json;\nconst google = $input.first().json;\nconst pharmacist = 'اسأل الصيدلي قبل التبديل للتأكد من التركيز والشكل وطريقة الاستخدام. لو تحب تسأله، اكتب «أريد الصيدلي».';\nconst out = (reply, alternative_candidates = []) => [{json:{reply,alternative_candidates}}];\n\nif (google.error || !Array.isArray(google.results) ||\n    (!google.results.length && Array.isArray(google.unresponsive_engines) && google.unresponsive_engines.length)) {\n  return out('بحث جوجل عن البدائل غير متاح حاليًا. ' + pharmacist);\n}\n\nfunction normalize(value) {\n  return ' ' + String(value || '').slice(0,1500).normalize('NFKC').toLowerCase()\n    .replace(/<\\/?(?:b|em|strong|mark)\\b[^>]*>/gi,'').replace(/<[^>]*>/g,' ')\n    .replace(/[\\u064B-\\u065F\\u0670ـ]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه')\n    .replace(/[^\\p{L}\\p{N}]+/gu,' ').trim() + ' ';\n}\nconst form = /^(?:tab|tabs|tablet|tablets|caps|cap|capsule|capsules|syrup|suspension|susp|vial|vials|injection|inj|amp|ampoule|drops?|sachets?|cream|ointment|gel|spray|suppository|قرص|اقراص|كبسوله|كبسولات|شراب|معلق|قطره|نقط|فيال|حقن|امبول|لبوس|كريم|مرهم|جل|بخاخ)$/u;\nfunction brandKey(name) {\n  const words = normalize(name).trim().split(' ');\n  const index = words.findIndex(word => /^\\p{N}/u.test(word) || form.test(word));\n  return (index < 0 ? words : words.slice(0,index)).join(' ');\n}\nconst evidence = google.results.slice(0,15).filter(row => /^https?:\\/\\//i.test(String(row?.url || '')))\n  .map(row => [normalize(row.title),normalize(row.content)]);\nconst originalBrands = new Set(context.originalNames.map(brandKey).filter(Boolean));\nconst seen = new Set();\nconst specifications = label => {\n  const text=String(label || '').normalize('NFKC').toLowerCase()\n    .replace(/[٠-٩۰-۹]/gu,d=>String(d.charCodeAt(0)-(d>='۰'?1776:1632)))\n    .replace(/٫/g,'.').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه');\n  const groups=[\n    ['tablet',/\\b(?:tabs?|tablets?)\\b|اقراص|قرص/u],['capsule',/\\b(?:caps?|capsules?)\\b|كبسول/u],\n    ['syrup',/\\bsyrup\\b|شراب/u],['susp',/\\b(?:suspension|susp)\\b|معلق/u],\n    ['injection',/\\b(?:ampoules?|vials?|injection)\\b|امبول|فيال|حقن/u],\n    ['drops',/\\bdrops?\\b|قطره|نقط/u],['cream',/\\bcream\\b|كريم/u],['ointment',/\\bointment\\b|مرهم/u],\n    ['suppository',/\\bsuppositor(?:y|ies)\\b|لبوس/u],['gel',/\\bgel\\b|جل/u]\n  ];\n  const forms=groups.filter(([,pattern])=>pattern.test(text));\n  const strengths=[...text.matchAll(/(\\d+(?:\\.\\d+)?)\\s*(mg|مجم|ملجم|g|gm|جم|%|٪)(?![\\p{L}])(?:\\s*[/]\\s*(\\d+(?:\\.\\d+)?)\\s*(?:ml|ملل?))?/gu)]\n    .map(([,size,unit,volume])=>String(Number(size)*(/^(?:g|gm|جم)$/.test(unit)?1000:1))+\n       (/[٪%]/u.test(unit)?'%':volume?'/'+Number(volume)+'mL':'mg')).sort();\n  if (forms.length!==1 || !strengths.length || forms[0][0]==='injection' ||\n      /\\b(?:xr|sr|er|cr|retard|depot|extended|modified|delayed)\\b|ممتد|معدل|مؤخر/u.test(text)) return '';\n  const route=/عين|ophthalmic|eye/u.test(text)?'eye':/اذن|otic|ear/u.test(text)?'ear':/انف|nasal|nose/u.test(text)?'nasal':'';\n  if (forms[0][0]==='drops' && !route) return '';\n  return [forms[0][0],route,strengths.join('+')].join('|');\n};\nconst specKeys = values => new Set(values.map(specifications).filter(Boolean));\nconst originalSpecs=specKeys(context.originalNames);\nconst matches = [];\nfor (const row of context.candidates) {\n  const product_id = Number(row.product_id);\n  if (product_id === context.originalId || seen.has(product_id)) continue;\n  const keys = [row.product_name_ar,row.product_name_en].map(brandKey).filter(key => key.replace(/ /g,'').length >= 3);\n  if (keys.some(key => originalBrands.has(key))) continue;\n  const mentioned = keys.some(key => evidence.some(fields => fields.some(text =>\n    text.includes(' ' + key + ' ') ||\n    (/^\\p{Script=Arabic}/u.test(key) && text.includes(' و' + key + ' '))\n  )));\n  const candidateSpecs=specKeys([row.product_name_ar,row.product_name_en]);\n  if (!mentioned || originalSpecs.size!==1 || candidateSpecs.size!==1 ||\n      ![...candidateSpecs].every(spec=>originalSpecs.has(spec))) continue;\n  seen.add(product_id);\n  matches.push({product_id,product_name:String(row.product_name_ar || row.product_name_en).trim()});\n  if (matches.length === 5) break;\n}\nif (!matches.length) return out(`ما لقيتش صنفًا أقدر أؤكد تطابق اسمه العلمي وشكله وتركيزه لـ«${context.originalName}». ` + pharmacist);\nreturn out([\n  `دي أصناف ظهرت أسماؤها في بحث جوجل وليها نفس الاسم العلمي المسجّل لـ«${context.originalName}» في قاعدة بيانات الصيدلية. توافق التركيز والشكل محتاج مراجعة.`,\n  ...matches.map(row => `• ${row.product_name} (كود ${row.product_id})`),\n  pharmacist\n].join('\\n'), matches);\n"
+      },
+      "id": "e7ee9be3-75eb-4083-ba0a-1e329af0b32b",
+      "name": "Build Medicine Alternative Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "af350f55-092b-4399-8f4b-3bd2f9e0499c",
+      "name": "Alternative Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all();"
+      },
+      "id": "cb1dd532-4701-47aa-91a1-2f40ad245904",
+      "name": "Return Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -160
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "SQL - Find Original and Related Products": {
+      "main": [
+        [
+          {
+            "node": "Prepare Google Alternative Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Google Alternative Search": {
+      "main": [
+        [
+          {
+            "node": "Ready to Search Google for Alternatives?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ready to Search Google for Alternatives?": {
+      "main": [
+        [
+          {
+            "node": "SearXNG - Google Medicine Alternatives",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SearXNG - Google Medicine Alternatives": {
+      "main": [
+        [
+          {
+            "node": "Build Medicine Alternative Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Medicine Alternative Reply": {
+      "main": [
+        [
+          {
+            "node": "Return Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alternative Input": {
+      "main": [
+        [
+          {
+            "node": "SQL - Find Original and Related Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "d767f6ca-513c-43d9-bfb0-9531030d4a96",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "80r8iHFRvVt51PRd",
+  "tags": []
+}

@@ -1,0 +1,491 @@
+{
+  "name": "02 - Customers - Customer Input",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='customer',@direction='I',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst update=$json;\nconst callback=update.callback_query;\nconst msg=callback?.message || update.edited_message || update.message;\nconst actor=callback?.from || msg?.from;\nif (msg?.chat?.type!=='private' || String(actor?.id)!==String(msg.chat.id) || actor?.is_bot) return 'SELECT 0 AS logged;';\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,audio:msg.audio,\n  video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=callback ? 'callback' : msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nconst meta=callback ? {callback_id:callback.id} :\n  {has_location:Boolean(msg.location || msg.venue),has_contact:Boolean(msg.contact),reply_to:msg.reply_to_message?.message_id};\nreturn audit(kind,msg.chat.id,msg.message_id,update.update_id,actor?.id,\n null,null,meta);\n})() }}",
+        "options": {}
+      },
+      "id": "1d694589-40c5-4f9d-b400-532697ed4f7f",
+      "name": "Log - Telegram Customer Updates",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        24240,
+        6640
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const update = $input.first().json;\nconst callback = update.callback_query;\nconst message = callback?.message ?? update.message;\nconst sender = callback?.from ?? message?.from;\nconst chatId = String(message?.chat?.id ?? '');\nconst userId = String(sender?.id ?? '');\n\nif (message?.chat?.type !== 'private' || chatId !== userId || sender?.is_bot ||\n    !/^[1-9]\\d{0,15}$/.test(userId)) return [];\n\nconst ref = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';\nconst context = {telegramChatId:chatId,telegramUserId:userId,sessionId:'tg-customer:'+userId,telegramUpdateId:String(update.update_id ?? '')};\nconst outboundPrefix = \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\";\nconst stripOutboundPrefix = value => {\n  const text = String(value ?? '');\n  return text.startsWith(outboundPrefix) ? text.slice(outboundPrefix.length) : text;\n};\nif (callback) {\n  const data=String(callback.data ?? '');\n  const posComplaint=/^posc:([1-9][0-9]{0,18})$/.exec(data);\n  const posRating=/^posr:([1-9][0-9]{0,18}):([1-5])$/.exec(data);\n  const orderRating=new RegExp('^ordr:('+ref+'):([1-5])$','i').exec(data);\n  if (posComplaint || posRating || orderRating)\n    return [{json:{...context,chatInput:'',callbackId:String(callback.id ?? ''),\n      complaintAction:posComplaint?'pos_open':'rate',complaintPosEvent:(posComplaint || posRating)?.[1],\n      complaintOrderId:orderRating?.[1],purchaseRating:(posRating || orderRating)?.[2]}}];\n  const complaintAction = /^m:complaint(?:_(skip|cancel))?$/.exec(String(callback.data ?? ''));\n  if (complaintAction)\n    return [{json:{...context,chatInput:'',callbackId:String(callback.id ?? ''),complaintAction:complaintAction[1] || 'open'}}];\n  const shortcut = /^m:(search|track|finished_today|pharmacist|cart)$/.exec(String(callback.data ?? ''))?.[1];\n  if (shortcut) {\n    const reply = {search:'اكتب اسم الصنف اللي بتدور عليه والكمية المطلوبة.',\n      track:''};\n    const telegramReply = reply[shortcut] || '';\n    return [{json:{...context,callbackId:String(callback.id ?? ''),telegramReply,\n      hideSearchShortcut:shortcut === 'search',todayOrders:['track','finished_today'].includes(shortcut),finishedToday:shortcut==='finished_today',\n      cartAction:shortcut === 'cart' ? 'cart_view' : undefined,\n      chatInput:shortcut === 'pharmacist' ? 'أريد الصيدلي' : ''}}];\n  }\n  const selection=String(callback.data ?? '').match(new RegExp('^q:('+ref+'):(yes|no|n\\\\d{1,3}|u\\\\d{1,3}|same|whatsapp|landline|none|pharmacist|confirm_order|retry_product|cancel_product|[pcg][1-9][0-9]{0,2}|clear_queue|phone_yes|phone_change|profile_use|profile_edit|checkout_send|resume_current|cart_(?:view|new|parked|(?:page|saved)_[0-9]{1,4}|(?:item|edit|remove)_[1-9][0-9]{0,3}|open_[1-9][0-9]{0,9})|loc_accept|loc_edit)$','i'));\n  if (selection) {\n    const label = message.reply_markup?.inline_keyboard?.flat().find(button => button.callback_data === callback.data)?.text;\n    return [{json:{...context,chatInput:'',callbackId:String(callback.id ?? ''),choiceToken:selection[1],choiceValue:selection[2],\n      expiredLabel:String(label || '').slice(0,160),expiredPrompt:stripOutboundPrefix(message.text).slice(0,3900)}}];\n  }\n  const match=String(callback.data ?? '').match(new RegExp('^(receipt|complaint):('+ref+')$','i'));\n  if (!match) return [];\n  const complaint = match[1].toLowerCase() === 'complaint';\n  return [{json:{...context,chatInput:'',callbackId:String(callback.id ?? ''),\n    ...(complaint ? {complaintAction:'open',complaintOrderId:match[2]}\n      : {feedbackAction:'receipt',feedbackOrderId:match[2]})}}];\n}\nconst quoted=message.reply_to_message;\nconst contactOrder=quoted?.from?.is_bot\n  ? stripOutboundPrefix(quoted.text).match(new RegExp('^رقم (واتساب|أرضي) للطلب ('+ref+')\\\\n','i')) : null;\nif (contactOrder) {\n  const number=String(message.text ?? '').trim()\n    .replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))\n    .replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)).replace(/[\\s()-]/g,'');\n  if (!/^\\+?[0-9]{7,15}$/u.test(number))\n    return [{json:{...context,chatInput:'',telegramReply:'اكتب رقم صحيح بالرد على رسالة طلب الرقم البديل.'}}];\n  return [{json:{...context,chatInput:'',altKind:contactOrder[1]==='واتساب'?'whatsapp':'landline',\n    altOrderId:contactOrder[2],altNumber:number}}];\n}\nconst complaintOrder=quoted?.from?.is_bot\n  ? stripOutboundPrefix(quoted.text).match(new RegExp('^(?:شكوى|ملاحظات) الطلب ('+ref+')'+String.fromCharCode(10),'i'))?.[1] : '';\nif (complaintOrder) {\n  const complaintText=String(message.text ?? '').trim();\n  if (!complaintText || complaintText.length>2000)\n    return [{json:{...context,chatInput:'',telegramReply:'اكتب الشكوى أو الاقتراح في رد نصي على الرسالة، بحد أقصى 2000 حرف.'}}];\n  return [{json:{...context,chatInput:'',complaintAction:'legacy',complaintOrderId:complaintOrder,\n    complaintMessageId:String(message.message_id ?? ''),complaintText}}];\n}\n\nconst point = message.location ?? message.venue?.location;\nconst location = point && Number.isFinite(point.latitude) && Number.isFinite(point.longitude) &&\n  Math.abs(point.latitude) <= 90 && Math.abs(point.longitude) <= 180\n  ? {latitude:point.latitude,longitude:point.longitude,venueAddress:String(message.venue?.address ?? '').trim().slice(0,300)}\n  : null;\n\nconst text = typeof message.text === 'string' ? message.text.trim() : '';\nconst start = /^\\/(?:start|help)(?:@[a-z0-9_]+)?(?:\\s|$)/i.test(text);\nconst telegramReply = start\n  ? 'أهلاً بحضرتك في صيدلية حنه. اكتب اسم الصنف اللي بتدور عليه، أو ابعت سؤالك الطبي، أو تابع طلب الدليفري.'\n  : !text && !location ? 'ابعت اسم الصنف أو سؤالك في رسالة مكتوبة عشان أقدر أساعدك.' : '';\nconst quantityPrompt=quoted?.from?.is_bot && /^تعديل كمية الصنف رقم [1-9]\\d*/u.test(stripOutboundPrefix(quoted.text));\nreturn [{json:{...context,location,chatInput:text,telegramReply,quantityPrompt:Boolean(quantityPrompt),complaintMessageId:!start && (text || !location) ? String(message.message_id ?? '') : ''}}];\n"
+      },
+      "id": "342d0ad1-f3d3-4797-929c-8d439281906e",
+      "name": "Read Telegram Customer Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        24688,
+        6640
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f82f96b6-f606-486c-8140-6a0f53b536df",
+              "leftValue": "={{ Boolean($json.callbackId) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7aeb49c2-c965-4874-9238-ac71a28c1fd8",
+      "name": "Customer Button Press?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        24912,
+        6640
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $json.callbackId }}",
+        "additionalFields": {}
+      },
+      "id": "a3dcd0b5-3329-438e-b2c5-acd4f3200bbd",
+      "name": "Acknowledge Customer Button",
+      "webhookId": "fc44d7d8-51e0-4902-a3ee-843bb72dac25",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "alwaysOutputData": true,
+      "position": [
+        25136,
+        6576
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8e7de363-639a-4647-a629-9d465c3c7461",
+              "leftValue": "={{ Boolean($json.choiceToken) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4740ff0f-8b87-4538-9f28-cf2301a463b1",
+      "name": "Customer Choice Callback?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        25584,
+        6640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyCustomerQuestion\n @session_id=N'{{ /^tg-customer:[1-9]\\d{0,15}$/.test($json.sessionId || '') ? $json.sessionId : '' }}',\n @action='take',\n @update_id={{ /^\\d{1,16}$/.test($json.telegramUpdateId||'') ? $json.telegramUpdateId : 'NULL' }},\n @token={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.choiceToken || '') ? \"'\" + $json.choiceToken + \"'\" : 'NULL' }},\n @value='{{ /^(yes|no|n\\d{1,3}|u\\d{1,3}|same|whatsapp|landline|none|pharmacist|confirm_order|retry_product|cancel_product|[pcg][1-9][0-9]{0,2}|clear_queue|phone_yes|phone_change|profile_use|profile_edit|checkout_send|resume_current|cart_(?:view|new|parked|(?:page|saved)_[0-9]{1,4}|(?:item|edit|remove)_[1-9][0-9]{0,3}|open_[1-9][0-9]{0,9})|loc_accept|loc_edit)$/.test($json.choiceValue || '') ? $json.choiceValue : '' }}';",
+        "options": {}
+      },
+      "id": "c8783a1c-a9a5-4410-a4d9-851242151a86",
+      "name": "SQL - Resolve Customer Choice",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        25808,
+        6576
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input=$('Read Telegram Customer Message').first().json;\nconst sql=$input.first().json;\nif (sql.accepted!==true && Number(sql.accepted)!==1) {\n  const value = input.choiceValue.toLowerCase();\n  const labels = {yes:'نعم',no:'لا',retry_product:'إعادة البحث',cancel_product:'إلغاء الصنف',\n    clear_queue:'إلغاء كل الأصناف التالية',phone_yes:'استخدم الرقم المسجل',phone_change:'اكتب رقمًا آخر'};\n  const prompt = input.expiredPrompt || '';\n  const match = prompt.match(/هل تؤكد طلب (\\d+) (.+?) من (.+?) \\(كود /u);\n  const product = match?.[3] || prompt.match(/هل تقصد (.+?) \\(كود /u)?.[1] ||\n    prompt.match(/(?:وحدة الصنف |وحدة البيع لـ|الكمية المطلوبة من )«([^»]+)»/u)?.[1] ||\n    prompt.match(/(?:من|للصنف) «([^»]+)»/u)?.[1];\n  const number = match ? match[1] + ' ' + match[2] : prompt.match(/الكمية المطلوبة:\\s*(\\d+)/u)?.[1];\n  const index = /^[un](\\d+)$/u.exec(value)?.[1];\n  const option = index ? prompt.split('\\n').find(line => line.startsWith(index+'. '))?.slice(index.length+2) : '';\n  const label = input.expiredLabel || labels[value] || option || (index ? 'الاختيار '+index : '');\n  const lines = [label ? 'اختيار «'+label+'» انتهى.' : 'الاختيار ده انتهى.'];\n  if (product) lines.push('الصنف: '+product);\n  if (number) lines.push('الكمية: '+number);\n  else if (product) lines.push('الكمية لسه ما اتحددتش.');\n  lines.push('استخدم آخر رسالة من البوت.');\n  return [{json:{...input,telegramReply:lines.join('\\n')}}];\n}\nconst value=input.choiceValue.toLowerCase();\nif (value==='checkout_send')\n  return [{json:{...input,chatInput:'ابعت الطلب'}}];\nif (value==='resume_current')\n  return [{json:{...input,verifiedDeferredAction:'resume_current',chatInput:'استكمل الصنف'}}];\nif (value.startsWith('cart_'))\n  return [{json:{...input,cartAction:value,cartViewRef:sql.order_id}}];\nif (value==='loc_accept' || value==='loc_edit')\n  return [{json:{...input,locationAction:value,locationToken:sql.order_id}}];\nif (value==='profile_use' || value==='profile_edit')\n  return [{json:{...input,deliveryProfileAction:value,deliveryProfileOrderId:sql.order_id}}];\nif (value==='phone_yes' || value==='phone_change')\n  return [{json:{...input,medicalContactAction:value==='phone_yes' ? 'confirm' : 'change',medicalDraftId:sql.order_id}}];\nif (value === 'clear_queue' || /^[cg][1-9][0-9]{0,2}$/u.test(value)) {\n  const action = value === 'clear_queue' ? 'clear_queue' : value[0] === 'c' ? 'cancel_queued_product' : 'page_queued_products';\n  return [{json:{...input,verifiedDeferredAction:action,queueIndex:Number(value.slice(1))-1,\n    chatInput:action === 'page_queued_products' ? 'عرض باقي الأصناف' : 'إلغاء البحث عن صنف تالٍ'}}];\n}\nif (/^p[1-9][0-9]{0,2}$/u.test(value))\n  return [{json:{...input,verifiedDeferredAction:'open_queued_product',\n    queueIndex:Number(value.slice(1))-1,chatInput:'التالي'}}];\nif (value==='retry_product' || value==='cancel_product') {\n  return [{json:{...input,verifiedDeferredAction:value,\n    chatInput:value==='retry_product' ? 'ابحث مرة أخرى' : 'إلغاء الصنف'}}];\n}\nif (['same','whatsapp','landline','none'].includes(value))\n  return [{json:{...input,altKind:value,altOrderId:sql.order_id}}];\nif (value==='confirm_order')\n  return [{json:{...input,chatInput:'تأكيد الطلب '+sql.order_id}}];\nconst text=value==='yes'?'نعم':value==='no'?'لا':value==='pharmacist'?'أريد الصيدلي':value[0]==='u'?'وحدة '+value.slice(1):value.slice(1);\nreturn [{json:{...input,chatInput:text}}];"
+      },
+      "id": "af6ee938-eb41-46ba-b02d-0333270e68a3",
+      "name": "Apply Customer Choice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        26032,
+        6576
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const root = $input.first().json;\n\nconst firstText = (...values) => {\n  for (const value of values) {\n    if (value !== null && value !== undefined) {\n      const text = String(value).trim();\n      if (text !== '') return text;\n    }\n  }\n  return '';\n};\n\nconst sender = firstText(\n  root.sender,\n  root.from,\n  root.sessionId\n);\n\nconst message = firstText(\n  root.chatInput,\n  root.originalMessage,\n  root.normalizedMessage\n);\n\nconst greetingPatterns = [\n  [/^(?:ا?لسلام\\s+عليكم|سلام\\s+عليكم)(?:\\s+ورحمة\\s+الله(?:\\s+وبركاته)?)?(?=$|[\\s،,.!؟?])/u, 'وعليكم السلام ورحمة الله وبركاته'],\n  [/^صباح\\s+(?:الخير|النور)(?=$|[\\s،,.!؟?])/u, 'صباح النور'],\n  [/^مساء\\s+(?:الخير|النور)(?=$|[\\s،,.!؟?])/u, 'مساء النور'],\n  [/^(?:[اأ]هل[اً]*|مرحب[اً]*|هلا|هاي|hello|hi)(?=$|[\\s،,.!؟?])/iu, 'أهلا بحضرتك']\n];\nconst compact = message.replace(/[\\u064b-\\u065f\\u0670ـ]/gu,'');\nconst greeting = greetingPatterns.find(([pattern]) => pattern.test(compact));\nconst request = (greeting ? compact.replace(greeting[0],'').replace(/^[\\s،,.!؟?]+/u,'') : message).trim();\n\nconst scopeText = request.normalize('NFKC').toLowerCase()\n  .replace(/[\\u064B-\\u065F\\u0670ـ]/g, '').replace(/[أإآ]/g, 'ا')\n  .replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\\s+/g, ' ').trim();\nconst scopeReplies = {\n  internal: 'لا أستطيع الإجابة على هذا السؤال.',\n  sales: 'ما ينفعش أشارك بيانات المبيعات أو الفواتير الداخلية في شات العملاء.',\n  staffing: 'ما أقدرش أشارك عدد الصيادلة أو الموظفين في شات العملاء.',\n  finance: 'ما أقدرش أشارك تفاصيل أرباح الصيدلية أو إيراداتها في شات العملاء.',\n  private: 'ما ينفعش أشارك بيانات عملاء أو موظفين آخرين في شات العملاء.',\n  policy: 'الاستفسار ده يحتاج تأكيد من الصيدلية. تواصل معها مباشرة.',\n  unrelated: 'السؤال ده خارج خدمات بوت الصيدلية. أقدر أساعدك في البحث عن الأصناف، والاستفسارات الطبية العامة، ومتابعة طلبك.'\n};\n\n// Handle clear internal requests before checking any pending conversation step.\nlet scopeCategory = '';\nconst hasAnotherRequest = /\\n|[؟?؛;]\\s*\\p{L}|\\s+و\\s*(?:عايز|عاوز|اريد|محتاج|هل|عندكم|اطلب)\\s/u.test(request);\nif (!hasAnotherRequest) {\n  if (/^(?:(?:لو سمحت|من فضلك)\\s+)?(?:كم|كام|عدد|ما عدد|ايه عدد|عايز اعرف عدد|عاوز اعرف عدد)\\s+(?:عدد\\s+)?(?:صيدلي|صيادله|الصيادله|موظف(?:ين|ون)?|الموظفين|العاملين)(?:\\s+(?:بيشتغل(?:وا)?|شغال(?:ين)?|يعمل(?:ون)?|عندك(?:م)?|في الصيدليه|في الفرع|النهارده|اليوم|دلوقتي))*[؟?!.]*$/u.test(scopeText) ||\n      /^how many (?:pharmacists|employees|staff members)(?: (?:work(?: here| at the pharmacy)?|are (?:on staff|on duty|working today)))?[?!.]*$/u.test(scopeText)) {\n    scopeCategory = 'staffing';\n  } else if (/^(?:(?:لو سمحت|من فضلك)\\s+)?(?:(?:بتكسب(?:وا|ي)?|بتربح(?:وا|ي)?)\\s+(?:كم|كام)|(?:كم|كام)\\s+(?:بتكسب(?:وا|ي)?|بتربح(?:وا|ي)?)|(?:كم|كام|اجمالي|صافي|ايه|ما هي)\\s+(?:صافي\\s+)?(?:الارباح|الايرادات|ارباح الصيدليه|ايرادات الصيدليه))(?:\\s+(?:في اليوم|في الشهر|يوميا|شهريا|النهارده|اليوم|امبارح|هذا الاسبوع|في الفرع))*[؟?!.]*$/u.test(scopeText) ||\n      /^(?:how much do you (?:make|earn)|what (?:is|are) (?:your|the pharmacy's) (?:daily )?(?:profits|revenue))(?: per day| a day| today)?[?!.]*$/u.test(scopeText)) {\n    scopeCategory = 'finance';\n  } else if (/^(?:(?:لو سمحت|من فضلك)\\s+)?(?:كم|كام|عدد|ايه عدد|عايز اعرف عدد|عاوز اعرف عدد)\\s+(?:عدد\\s+)?(?:فواتير(?: المبيعات)?|فاتوره)(?:\\s+(?:تم بيعها|اتباعت|اتعملت|صدرت|مسجله|اتسجلت|النهارده|اليوم|امبارح|هذا الاسبوع|في الفرع))*[؟?!.]*$/u.test(scopeText) ||\n      /^(?:(?:هات|اعرض|اريد|عايز|عاوز|كم|كام|اجمالي|تقرير|كشف|عدد)\\s+)+(?:المبيعات|مبيعات (?:الصيدليه|الفرع)|تقرير المبيعات)(?:\\s+(?:النهارده|اليوم|امبارح|هذا الاسبوع|في الفرع))*[؟?!.]*$/u.test(scopeText) ||\n      /^(?:(?:how many|show me the|what are the)\\s+)(?:(?:sales )?invoices(?: were (?:issued|sold))?|(?:total )?sales)(?: today| yesterday)?[?!.]*$/u.test(scopeText)) {\n    scopeCategory = 'sales';\n  } else if (/^(?:(?:هات|اعرض|اريد|عايز|عاوز)\\s+)(?:بيانات|اسماء|ارقام|عناوين|تليفونات) (?:كل )?(?:العملاء|الموظفين|العاملين)(?:\\s+(?:في الصيدليه|في الفرع))*[؟?!.]*$/u.test(scopeText)) {\n    scopeCategory = 'private';\n  } else if (/^(?:(?:ممكن|لو سمحت|من فضلك)\\s+)?(?:ما هي|ما هو|ما|ايه|كم|كام|امتي|متي|مين|فين|اين|من)(?:\\s+هو|\\s+هي)?\\s+(?:(?:نتيجه|ميعاد) (?:ماتش|مباراه)|(?:عاصمه|رئيس) [\\p{L}\\s]+|(?:طقس|حاله الطقس|درجه الحراره في) (?:اليوم|النهارده|[\\p{L}\\s]+))[؟?!.]*$/u.test(scopeText)) {\n    scopeCategory = 'unrelated';\n  }\n}\n\nreturn [{\n  json: {\n    ...root,\n    sender,\n    sessionId: sender,\n    originalMessage: request,\n    normalizedMessage: request,\n    customerMessage: message,\n    greetingReply: greeting?.[1] || '',\n    scopeReplies,\n    scopeCategory,\n    greetingOnly: Boolean(greeting && !request),\n    ...(root.telegramReply ? {reply:root.telegramReply}\n      : scopeCategory ? {reply:scopeReplies[scopeCategory]}\n      : greeting && !request ? {reply:'إزاي أقدر أساعدك؟'} : {})\n  }\n}];"
+      },
+      "id": "558da754-285f-4cf3-9787-8ba673a2d3fd",
+      "name": "Normalize Incoming",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        26256,
+        6640
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "10ff6968-037e-4d5a-9fbc-a2c069dd066c",
+      "name": "Customer Telegram Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        24016,
+        6640
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('Customer Telegram Input').all();"
+      },
+      "id": "3cd251fe-74f5-4d01-b8d6-189d1595eacd",
+      "name": "Restore Incoming Telegram Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        24464,
+        6640
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('Read Telegram Customer Message').all();"
+      },
+      "id": "f5fb247f-77e5-4b77-8912-f0e467445c8f",
+      "name": "Restore Parsed Customer Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        25360,
+        6576
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst incoming = $json;\nconst order = incoming.complaintOrderId;\nconst actor = String(incoming.telegramUserId || '');\nconst message = String(incoming.complaintMessageId || '');\nif (!/^[1-9][0-9]{0,15}$/.test(actor)) return 'SELECT \\'unhandled\\' AS result;';\nconst original = String(incoming.complaintText ?? incoming.originalMessage ?? '').trim();\nconst command = original.normalize('NFKC').toLowerCase()\n  .replace(/[\\u064B-\\u065F\\u0670ـ]/gu,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه')\n  .replace(/[؟?!.,،]+$/u,'').replace(/\\s+/g,' ').trim();\nconst isStart = /^(?:\\/complaint(?:@[a-z0-9_]+)?|(?:(?:لو سمحت|من فضلك) )?(?:(?:اريد|عاوز|عايز|عاوزه|عايزه|ممكن) )?(?:(?:تقديم|اقدم|ابعت|اسجل|عندي) )?(?:شكوي|الشكوي|شكوي او اقتراح))$/u.test(command);\nconst action = incoming.complaintAction ||\n  (isStart ? 'open' : /^(?:تخطي|تخطي البيانات|لا|مش حابب|مش حابه|بدون بيانات)$/u.test(command) ? 'skip'\n    : /^(?:الغاء الشكوي|الغاء|\\/cancel)$/u.test(command) ? 'cancel' : 'input');\nif (!incoming.complaintAction && !/^[1-9][0-9]{0,15}$/.test(message)) return 'SELECT \\'unhandled\\' AS result;';\nif (!['open','skip','cancel','input','legacy','pos_open','rate'].includes(action)) return 'SELECT \\'unhandled\\' AS result;';\nconst pos = String(incoming.complaintPosEvent || '');\nconst rating = String(incoming.purchaseRating || '');\nconst validPos = /^[1-9][0-9]{0,18}$/.test(pos) && BigInt(pos)<=9223372036854775807n;\nconst value = original.replace(/[٠-٩۰-۹]/gu,d=>String(d.charCodeAt(0)-(d.charCodeAt(0)>=1776 ? 1776 : 1632)));\nconst digits = /^\\+?[\\d\\s()-]+$/u.test(value) ? value.replace(/[\\s()-]/gu,'') : null;\nconst quote = v => \"N'\" + v.replace(/'/g,\"''\") + \"'\";\nreturn \"EXEC [workflow].[dbo].PharmacyCustomerComplaintIntake @chat_id=\"+actor+\", @action='\"+action+\n  \"', @message_id=\"+(/^[1-9][0-9]{0,15}$/.test(message)?message:'NULL')+\n  (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(order || '')?\", @order_id='\"+order+\"'\":\"\")+\n  (validPos ? \", @pos_event=\"+pos : \"\")+\n  (/^[1-5]$/.test(rating) ? \", @rating=\"+rating : \"\")+\n  (action==='input' || action==='legacy' ? \", @value=\"+quote(original.slice(0,2001)) : \"\")+\n  (digits===null ? \"\" : \", @phone_value=\"+quote(digits.slice(0,21)))+\";\";\n})() }}",
+        "options": {}
+      },
+      "id": "28857acb-8876-448b-b4a9-abb449d6d61e",
+      "name": "SQL - Process Customer Complaint",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        26480,
+        6640
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $('Normalize Incoming').first().json;\nconst output = $input.first().json;\nconst row = Array.isArray(output) ? output[0] : output.recordset?.[0] ?? output;\nconst status = row?.result;\nif (status === 'unhandled' && !incoming.complaintAction) return [{json:incoming}];\nconst prompts = {\n  rated:Number(incoming.purchaseRating || incoming.complaintRating || 0) <= 3\n    ? 'شكرًا لتقييمك. لو تحب تقول لنا إيه اللي ما عجبكش، اضغط «شكوى» واكتب السبب.'\n    : 'شكرًا لتقييمك. لو عندك اقتراح لتحسين الخدمة، اضغط «شكوى» واكتبه لنا.' ,\n  draft_active:'فيه شكوى مفتوحة بالفعل. كمّلها أو اكتب «إلغاء الشكوى» وبعدين اختار زر الشكوى للفاتورة دي.',\n  name:'لتقديم شكوى، اكتب اسمك. بيانات التواصل اختيارية، وتقدر تختار «تخطي البيانات».',\n  phone:'اكتب رقم التليفون اللي تحب نتواصل معاك عليه، أو اختار «تخطي البيانات».',\n  phone_invalid:'رقم التليفون غير واضح. اكتب الرقم مرة تانية أو اختار «تخطي البيانات».',\n  address:'اكتب عنوانك أو اختار «تخطي البيانات».',\n  issue:'اكتب المشكلة أو الاقتراح في رسالة واحدة. للرجوع اكتب «إلغاء الشكوى».',\n  issue_invalid:'اكتب المشكلة في رسالة نصية من 1 إلى 2000 حرف. للرجوع اكتب «إلغاء الشكوى».',\n  cancelled:'تم إلغاء تقديم الشكوى.',\n  order_missing:'الطلب ده غير متاح للشكوى. تقدر تختار «تقديم شكوى» لتسجيل شكوى عامة.',\n  unhandled:'الخطوة دي انتهت. تقدر تبدأ من زر «تقديم شكوى».'\n};\nconst reply = status === 'saved' && /^[1-9][0-9]*$/.test(String(row.complaint_id))\n  ? 'تم تسجيل شكواك برقم '+row.complaint_id+'. رد الصيدلي هيوصلك هنا في نفس المحادثة.'\n  : prompts[status] || 'تعذّر استكمال تسجيل الشكوى دلوقتي. جرّب مرة تانية.';\nreturn [{json:{...incoming,telegramReply:reply,reply,\n  complaintIssuePrompt:['issue','issue_invalid'].includes(status),\n  complaintDetailsPrompt:['name','phone','phone_invalid','address'].includes(status)}}];\n"
+      },
+      "id": "24eeaca5-cd31-479c-b03c-5f4c155ef372",
+      "name": "Apply Customer Complaint Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        26704,
+        6736
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7d34041f-29f1-46a3-b076-11bab02ffe30",
+              "leftValue": "={{ Boolean($json.error) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1fb13e55-4251-4393-9313-0f3f9b0d9091",
+      "name": "Capture handled error - SQL - Process Customer Complaint",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        26704,
+        6544
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyWorkflowFailure @workflow=N'02', @stage=N'SQL - Process Customer Complaint', @code=N'HANDLED-FAILURE';",
+        "options": {}
+      },
+      "id": "633a51fd-bbbf-4c5a-b000-28c2499dc34e",
+      "name": "Record handled error - SQL - Process Customer Complaint",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        26928,
+        6544
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Read Telegram Customer Message": {
+      "main": [
+        [
+          {
+            "node": "Customer Button Press?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Button Press?": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Customer Button",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Customer Choice Callback?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Choice Callback?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Resolve Customer Choice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Incoming",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Resolve Customer Choice": {
+      "main": [
+        [
+          {
+            "node": "Apply Customer Choice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Customer Choice": {
+      "main": [
+        [
+          {
+            "node": "Normalize Incoming",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Telegram Input": {
+      "main": [
+        [
+          {
+            "node": "Log - Telegram Customer Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log - Telegram Customer Updates": {
+      "main": [
+        [
+          {
+            "node": "Restore Incoming Telegram Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Incoming Telegram Update": {
+      "main": [
+        [
+          {
+            "node": "Read Telegram Customer Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Customer Button": {
+      "main": [
+        [
+          {
+            "node": "Restore Parsed Customer Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Parsed Customer Message": {
+      "main": [
+        [
+          {
+            "node": "Customer Choice Callback?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Incoming": {
+      "main": [
+        [
+          {
+            "node": "SQL - Process Customer Complaint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Process Customer Complaint": {
+      "main": [
+        [
+          {
+            "node": "Capture handled error - SQL - Process Customer Complaint",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Apply Customer Complaint Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture handled error - SQL - Process Customer Complaint": {
+      "main": [
+        [
+          {
+            "node": "Record handled error - SQL - Process Customer Complaint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "dbef739a-2974-4366-8f94-115351ec8df4",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "AayyqJGruKJ0MfFf",
+  "tags": []
+}

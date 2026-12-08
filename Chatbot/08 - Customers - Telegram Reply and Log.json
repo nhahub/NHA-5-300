@@ -1,0 +1,2561 @@
+{
+  "name": "08 - Customers - Telegram Reply and Log",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "c67b8c64-081c-454f-81c2-f8b52e24555c",
+      "name": "Customer Reply Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -2736,
+        4944
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const {incoming,response,medicalReply,scopeNotices,policyReply} = $input.first().json;\nconst questionStart = /^(?:(?:لو سمحت|من فضلك)\\s+)?(?:هل|ما\\s*(?:هي|هو|هى|سبب|أسباب|اسباب|أعراض|اعراض|البديل)|إيه|ايه|إمتى|امتى|متى|كم|كام|ليه|لماذا|ازاي|كيف|ينفع|ممكن|what|when|how|why|can|is|do)(?=\\s|[؟?]|$)/iu;\nconst questionParts = String(incoming.originalMessage || '').split(/(?<=[؟?])|\\r?\\n/u)\n  .map(part=>part.trim().replace(/^(?:السلام عليكم(?: ورحمة الله وبركاته)?|صباح الخير|مساء الخير)[،,.\\s]*/u,''))\n  .filter(part=>part && (questionStart.test(part) || /[؟?]$/u.test(part)))\n  .filter(part=>!/[0-9٠-٩۰-۹]{8,}|^(?:الاسم|العنوان|رقم التليفون)\\s*:/u.test(part));\nconst quotedQuestion = questionParts.length ? 'سؤالك: '+questionParts.join(' ').slice(0,500) : '';\nconst medicalAdvice = medicalReply ? 'لو السؤال يخص حالتك، اسأل طبيبك أو الصيدلي.' : '';\nconst reply = [incoming.greetingReply, quotedQuestion, medicalReply, medicalAdvice, scopeNotices, policyReply, response.reply]\n  .map(part => String(part ?? '').trim()).filter(Boolean).join('\\n\\n');\nlet choices=Array.isArray(response.choices)?response.choices:[];\nconst retryName = response.conversation_state === 'awaiting_reply' ? String(response.product_name || '').trim() : '';\nconst deferredActions = response.deferred_search_actions === true || Number(response.deferred_search_actions) === 1;\nif (!choices.length && retryName) {\n  choices=[{label:('إعادة البحث عن ' + retryName).slice(0,80),value:'retry_product',style:'primary'}];\n  if (deferredActions) choices.push({label:'إلغاء الصنف',value:'cancel_product',style:'danger'});\n} else if (!choices.length && deferredActions) {\n  choices=[\n    {label:'ابحث مرة أخرى',value:'retry_product',style:'primary'},\n    {label:'إلغاء الصنف',value:'cancel_product',style:'danger'}\n  ];\n}\nconst responseText=String(response.reply || '');\nconst unitProduct = responseText.match(/اختار وحدة الصنف «([^»]+)»/u)?.[1];\nconst isUnitQuestion = Boolean(unitProduct);\nconst isProductQuestion=['awaiting_attribute','awaiting_choice','awaiting_product_selection'].includes(response.conversation_state);\nif (!choices.length && (isUnitQuestion || isProductQuestion)) {\n  choices=responseText.split('\\n').flatMap(line=>{\n    const match=line.match(/^(\\d{1,3})\\.\\s+(.+)$/u);\n    return match ? [{label:(isUnitQuestion ? match[2] + ' «' + unitProduct + '»' : match[2]).slice(0,100),value:(isUnitQuestion?'u':'n')+match[1],style:'primary'}] : [];\n  });\n}\nif (response.can_cancel_current === true || Number(response.can_cancel_current) === 1)\n  choices.push({label:'إلغاء الصنف',value:'cancel_product',style:'danger'});\nconst awaitingYesNo = ['awaiting_confirmation','confirm_web_name'].includes(response.conversation_state);\nconst asksYesNo = /رد\\s+بنعم\\s+أو\\s+لا/u.test(responseText) ||\n  (awaitingYesNo && /(?:^|\\n)هل (?:تؤكد|تقصد|تريد البحث عن)[^\\n]*[؟?]/u.test(responseText));\nif (!choices.length && asksYesNo) {\n  choices=[{label:'نعم',value:'yes',style:'success'},{label:'لا',value:'no',style:'danger'}];\n}\nif (response.resumedCurrent === true) {\n  choices.push({label:'إلغاء الصنف الحالي',value:'cancel_product',style:'danger'},\n    {label:'السلة الحالية',value:'cart_view',style:'primary'});\n}\nconst cartReady=Array.isArray(response.confirmed_products) && response.confirmed_products.length>0 &&\n  ['confirmed','idle'].includes(response.conversation_state) && /^(?:\\[\\])?$/u.test(String(response.pending_drugs_json || '').trim());\nif ((cartReady || (/هل تريد أي شيء آخر/u.test(responseText) && choices.some(choice=>choice.value==='yes'))) &&\n    !choices.some(choice=>choice.value==='checkout_send'))\n  choices.push({label:'ابعت الطلب',value:'checkout_send',style:'success'},\n    {label:'تعديل السلة',value:'cart_view',style:'primary'});\nif (!choices.length && /لو تحب تستشير الصيدلي، اكتب/u.test(responseText))\n  choices=[{label:'استشارة الصيدلي',value:'pharmacist',style:'primary'}];\n\nconst feedbackButtons = validOrderId(response.feedbackOrderId) ? [\n  {text:'استلمت الأوردر',additionalFields:{callback_data:'receipt:'+response.feedbackOrderId,style:'success'}},\n  {text:'الشكاوى',additionalFields:{callback_data:'complaint:'+response.feedbackOrderId,style:'danger'}}\n] : [];\nfunction validOrderId(value) {\n  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value || '');\n}\nconst capacity = choices.length>4 ? 36 : feedbackButtons.length ? 6 : 8;\nlet queue = [];\nif (response.showCheckoutQueue === true || ['awaiting_reply','awaiting_confirmation','confirm_web_name','awaiting_quantity',\n    'awaiting_attribute','awaiting_choice','awaiting_product_selection'].includes(response.conversation_state)) {\n  try { queue = JSON.parse(response.pending_drugs_json || '[]'); } catch {}\n}\nconst pending = Array.isArray(queue) ? queue.slice(0,999).flatMap((entry,index)=>{\n  const label = String(entry?.deferredQuantity?.name || entry?.product_name || '').trim();\n  return label ? [{label,index:index+1}] : [];\n}) : [];\nif (pending.length) {\n  choices = choices.slice(0,capacity-4);\n  const available = capacity-choices.length-1;\n  const onePage = pending.length * 2 <= available;\n  const pageSize = Math.floor((available - (onePage ? 0 : 1))/2);\n  const pages = Math.ceil(pending.length/pageSize);\n  const page = Math.max(0,Math.min(Number(response.queuePage)||0,pages-1));\n  for (const item of pending.slice(page*pageSize,(page+1)*pageSize)) {\n    const title = item.label.length > 58 ? item.label.slice(0,58)+'…' : item.label;\n    choices.push({label:(response.showCheckoutQueue?'استكمل ':'البحث عن ')+title,value:'p'+item.index,style:'primary'});\n    choices.push({label:(response.showCheckoutQueue?'إلغاء ':'إلغاء البحث عن ')+title,value:'c'+item.index,style:'danger'});\n  }\n  choices.push({label:'إلغاء كل الأصناف التالية',value:'clear_queue',style:'danger'});\n  if (pages > 1) choices.push({label:page+1 === pages ? 'أول الأصناف التالية' : 'عرض باقي الأصناف',\n    value:'g'+((page+1)%pages+1),style:'primary'});\n} else choices=choices.slice(0,capacity);\nconst text = (reply || 'تعذّر تجهيز الرد. جرّب تبعت رسالتك مرة تانية.');\nconst withoutSearchShortcut = incoming.hideSearchShortcut === true ||\n  /اكتب اسم الصنف اللي بتدور عليه والكمية المطلوبة/u.test(text);\nconst escapeHtml = value => value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst limit = 3900;\nconst chunks = [];\nlet rest = text;\nwhile (rest.length > limit) {\n  const within = rest.slice(0,limit);\n  const paragraph = within.lastIndexOf('\\n');\n  const word = within.lastIndexOf(' ');\n  let end = paragraph >= limit / 2 ? paragraph : word >= limit / 2 ? word : limit;\n  if (/[\\uD800-\\uDBFF]/.test(rest[end - 1])) end -= 1;\n  chunks.push(rest.slice(0,end).trim());\n  rest = rest.slice(end).trimStart();\n}\nif (rest) chunks.push(rest);\nreturn chunks.map((chunk,index) => ({json:{chatId:incoming.telegramChatId,text:escapeHtml(chunk),\n  keyboard:index===chunks.length-1 ? (response.complaintDetailsPrompt?'complaint_details':response.complaintIssuePrompt?'none':response.removeLocationKeyboard?'remove_location':response.requestLocation?'request_location':response.complaintPrompt?'complaint':choices.length?'choices':feedbackButtons.length?'feedback':withoutSearchShortcut?'quick_no_search':'quick') : 'none',\n  inlineKeyboard:{rows:index===chunks.length-1 && feedbackButtons.length ? [{row:{buttons:feedbackButtons}}] : []},\n  feedbackOrderId:response.feedbackOrderId,choices,choiceOrderId:response.choiceOrderId,sessionId:incoming.sessionId}}));\n"
+      },
+      "id": "e28f5ad4-37dc-479f-ab47-1bc1ef255fbc",
+      "name": "Prepare Telegram Customer Reply",
+      "webhookId": "3336fb48-cc36-4612-bae0-18eb5fb5e769",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        -2512,
+        4944
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "6a61b450-d56e-4bcd-a364-e224e2a630dc",
+      "name": "Send Telegram Customer Reply",
+      "webhookId": "bf7f0032-75f9-4b82-a598-ca07742fdd3d",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        2064
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "استلمت الأوردر",
+                    "additionalFields": {
+                      "callback_data": "={{ 'receipt:' + $json.feedbackOrderId }}"
+                    }
+                  },
+                  {
+                    "text": "الشكاوى",
+                    "additionalFields": {
+                      "callback_data": "={{ 'complaint:' + $json.feedbackOrderId }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "9f217f7e-5a53-4025-8c21-304f303a409b",
+      "name": "Send Customer Order Buttons",
+      "webhookId": "3f8f30e8-c4fc-413a-aa9f-46882f55d94c",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -496,
+        2464
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "forceReply",
+        "forceReply": {
+          "force_reply": true
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "e5cf99ba-da78-45a4-8b8f-babcf0072c29",
+      "name": "Send Customer Complaint Prompt",
+      "webhookId": "405f3f88-c8b2-424c-8574-8777522aa7c2",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -1616,
+        4752
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "085b7ac6-a2e6-4523-bfca-4b6e9f371d8f",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "none",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "fcfeefdc-42fc-490f-82be-e09a22b8d8b3",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "feedback",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "625be920-5713-40c6-907d-fb6498e2f150",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "complaint",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "320ed61d-6fdf-4421-a1d2-35b4316b316d",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "choices",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "fcc04e07-f44c-4e47-b134-f9c31f5290e4",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "quick",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4d4a07ed-aa9d-4499-8f78-bcc91aad8357",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "quick_no_search",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "3c92a308-1179-4c42-9b74-62aa35ecfbe2",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "request_location",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dbea2643-18be-4378-a96f-8a3f61d53458",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "remove_location",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "37359451-8491-4bd4-b96f-629a6c685fb9",
+                    "leftValue": "={{ $json.keyboard }}",
+                    "rightValue": "complaint_details",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ab1a827a-da75-4dc7-9ba7-f3f0f3eeae09",
+      "name": "Route Customer Reply Markup",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -2288,
+        4832
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC [workflow].[dbo].PharmacyCustomerQuestion\n @session_id=N'{{ /^tg-customer:[1-9]\\d{0,15}$/.test($json.sessionId || '') ? $json.sessionId : '' }}',\n @action='issue',\n @allowed='|{{ $json.choices.map(c=>c.value).filter(v=>/^(yes|no|n\\d{1,3}|u\\d{1,3}|same|whatsapp|landline|none|pharmacist|confirm_order|retry_product|cancel_product|[pcg][1-9][0-9]{0,2}|clear_queue|phone_yes|phone_change|profile_use|profile_edit|checkout_send|resume_current|cart_(?:view|new|parked|(?:page|saved)_[0-9]{1,4}|(?:item|edit|remove)_[1-9][0-9]{0,3}|open_[1-9][0-9]{0,9})|loc_accept|loc_edit)$/.test(v)).join('|') }}|',\n @order_id={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.choiceOrderId || '') ? \"'\" + $json.choiceOrderId + \"'\" : 'NULL' }};",
+        "options": {}
+      },
+      "id": "f27b689c-abdd-4758-b195-e5ea60bdb99d",
+      "name": "SQL - Issue Customer Choices",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        -2064,
+        4960
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const source = $('Prepare Telegram Customer Reply').all().find(item => item.json.keyboard === 'choices').json;\nconst result = $input.first().json;\nconst choiceRow = Array.isArray(result) ? result[0] : result.recordset?.[0] ?? result;\nconst token = String(choiceRow?.choice_token ?? '');\nconst validId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;\nconst feedback = validId.test(source.feedbackOrderId || '');\nconst button = (text, callback_data, style) => ({text, additionalFields:{callback_data, style}});\nconst rows = [];\nlet text = source.text;\n\nif (validId.test(token)) {\n  const choices = source.choices;\n  const buttons = choices.map(choice => button(choice.label, 'q:' + token + ':' + choice.value, choice.style));\n  const pair = choices.map(choice => choice.value).join(',');\n  if (choices.some(choice => /^u[0-9]+$/u.test(choice.value))) {\n    text = text.replace(/اختار وحدة الصنف «([^»]+)» من الوحدات المسجلة:\\n(?:[0-9]+\\. [^\\n]+\\n)+/u,\n      'اختار وحدة البيع لـ«$1».\\n');\n  }\n  if (pair === 'yes,no' || pair === 'retry_product,cancel_product') {\n    rows.push({row:{buttons}});\n  } else {\n    for (const choiceButton of buttons) rows.push({row:{buttons:[choiceButton]}});\n  }\n\n} else {\n  const yesNo = source.choices.some(choice => choice.value === 'yes') && source.choices.some(choice => choice.value === 'no');\n  if (yesNo && !/رد بنعم أو لا/u.test(text)) text += ' رد بنعم أو لا.';\n  if (source.choices.some(choice => choice.value === 'retry_product'))\n    text += source.choices.some(choice => /^p[0-9]+$/u.test(choice.value))\n      ? '\\n\\nيمكنك كتابة «ابحث مرة أخرى» أو «التالي».'\n      : source.choices.some(choice => choice.value === 'cancel_product')\n        ? '\\n\\nيمكنك كتابة «ابحث مرة أخرى» أو «إلغاء الصنف».'\n        : '\\n\\nيمكنك كتابة «ابحث مرة أخرى».';\n  else\n    text += '\\n\\nتعذّر عرض الاختيارات الآن. لو السؤال يقبل رد مكتوب، اكتب اختيارك في رسالة.';\n}\n\nif (feedback) rows.push({row:{buttons:[\n  button('استلمت الأوردر', 'receipt:' + source.feedbackOrderId, 'success'),\n  button('الشكاوى', 'complaint:' + source.feedbackOrderId, 'danger')\n]}});\nconst hasYesNo = rows.length === 1 && rows[0].row.buttons.length === 2 &&\n  rows[0].row.buttons[0].additionalFields.callback_data === 'q:' + token + ':yes' &&\n  rows[0].row.buttons[1].additionalFields.callback_data === 'q:' + token + ':no';\nconst hasDeferredActions = rows.length === 1 && validId.test(token) &&\n  source.choices.map(choice => choice.value).join(',') === 'retry_product,cancel_product';\nconst nativeRows = rows.flatMap(row => row.row.buttons.map(button=>({row:{buttons:[button]}})));\nconst nativeLayout = hasYesNo ? 'yes_no' : hasDeferredActions ? 'retry_cancel'\n  : String(nativeRows.length);\nreturn [{json:{chatId:source.chatId,text,inlineKeyboard:{rows},nativeKeyboard:{rows:nativeRows},\n  nativeLayout,bigKeyboard:nativeRows.length>8,hasButtons:rows.length>0}}];\n"
+      },
+      "id": "308240f4-7036-4217-8dcf-e5e4975a161c",
+      "name": "Build Customer Choice Keyboard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1840,
+        4960
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d54d68a1-971c-41bf-8111-5762422bd541",
+              "leftValue": "={{ $json.hasButtons }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "92c6b32b-c214-4abe-9b72-99732db0d469",
+      "name": "Customer Choice Keyboard Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1616,
+        4960
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "نعم",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  },
+                  {
+                    "text": "لا",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[1].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "c24cef6a-eacd-409e-9c8e-3e64e282009d",
+      "name": "Send Customer Yes or No",
+      "webhookId": "6cecaaa5-545f-4bfd-8147-dba201f13efc",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        2608
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ad18cf3f-9865-4c0a-9157-f889a5ca8921",
+              "leftValue": "={{ (() => { try { return /^[0-9]+:[A-Za-z0-9_-]{20,}$/.test($env.PHARMACY_CUSTOMER_BOT_TOKEN || ''); } catch { return false; } })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0bbde90d-65e8-40bf-9c98-b1d7d6f8cf03",
+      "name": "Use Customer Bot API Colors?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1392,
+        4992
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $env.PHARMACY_CUSTOMER_BOT_TOKEN + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n chat_id:$json.chatId, text:\"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + $json.text, parse_mode:'HTML',\n link_preview_options:{is_disabled:true},\n reply_markup:{inline_keyboard:$json.inlineKeyboard.rows.map(row=>row.row.buttons.map(button=>({\n   text:button.text,callback_data:button.additionalFields.callback_data,style:button.additionalFields.style\n })))}\n } }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "id": "5963b744-fb43-42ea-94ab-96fc9a54295a",
+      "name": "Send Colored Customer Buttons",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1168,
+        3952
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b6158e73-a2aa-48a7-ad02-3714f490f215",
+              "leftValue": "={{ (() => { try { return /^[0-9]+:[A-Za-z0-9_-]{20,}$/.test($env.PHARMACY_CUSTOMER_BOT_TOKEN || ''); } catch { return false; } })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "94759dd8-cff0-4dc9-8a1d-1ab9ffda4358",
+      "name": "Use Customer Bot API Feedback Colors?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1392,
+        3648
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "ابحث مرة أخرى",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  },
+                  {
+                    "text": "إلغاء الصنف",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[1].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "88601304-da5f-47ba-a816-a7e96601748f",
+      "name": "Send Customer Deferred Search Buttons",
+      "webhookId": "949597d5-d499-40e2-92bc-16d17ec975eb",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        2800
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[2].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[2].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "d0dd4c0d-77c5-4428-9dce-8f5800f85c29",
+      "name": "Send Three Customer Navigation Buttons",
+      "webhookId": "1d52d47a-2a3d-4ca7-8755-1a02ec245d7b",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        3376
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId || $('Customer Reply Input').first().json.incoming.telegramChatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text || 'خدمات الصيدلية') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "بحث عن صنف",
+                    "additionalFields": {
+                      "callback_data": "m:search"
+                    }
+                  },
+                  {
+                    "text": "أريد الصيدلي",
+                    "additionalFields": {
+                      "callback_data": "m:pharmacist"
+                    }
+                  },
+                  {
+                    "text": "متابعة الطلب",
+                    "additionalFields": {
+                      "callback_data": "m:track"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "السلة والطلبات المنفصلة",
+                    "additionalFields": {
+                      "callback_data": "m:cart"
+                    }
+                  },
+                  {
+                    "text": "تقديم شكوى",
+                    "additionalFields": {
+                      "callback_data": "m:complaint"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "الطلبات المنتهية اليوم",
+                    "additionalFields": {
+                      "callback_data": "m:finished_today"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "6ea9772b-1e68-4d9b-bf9f-1f60ba2a84f5",
+      "name": "Send Customer Quick Actions",
+      "webhookId": "1e5c23d6-00d7-4616-9735-784e3838b1f1",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -1392,
+        2272
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[2].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[2].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[3].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[3].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[4].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[4].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "8aef27eb-9a11-41b9-a8ab-8625839478ee",
+      "name": "Send Five Customer Navigation Buttons",
+      "webhookId": "30850255-0f6f-4aec-a750-f03a2dd15476",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        3760
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId || $('Customer Reply Input').first().json.incoming.telegramChatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text || 'خدمات الصيدلية') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "أريد الصيدلي",
+                    "additionalFields": {
+                      "callback_data": "m:pharmacist"
+                    }
+                  },
+                  {
+                    "text": "متابعة الطلب",
+                    "additionalFields": {
+                      "callback_data": "m:track"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "السلة والطلبات المنفصلة",
+                    "additionalFields": {
+                      "callback_data": "m:cart"
+                    }
+                  },
+                  {
+                    "text": "تقديم شكوى",
+                    "additionalFields": {
+                      "callback_data": "m:complaint"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "الطلبات المنتهية اليوم",
+                    "additionalFields": {
+                      "callback_data": "m:finished_today"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "cc2bc29c-ca5f-4e11-b4e8-b0a12a2a0c12",
+      "name": "Send Customer Actions Without Search",
+      "webhookId": "2ead5d0b-02e5-4034-84f0-b07413f36dad",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        5344
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.inlineKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "84fea9fc-34f5-4164-9ca3-ca3bd5768bb4",
+      "name": "Send Two Customer Choice Rows",
+      "webhookId": "e79625fd-a17c-477e-9af1-59a8cf0a99d8",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        3184
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "{{ (() => {\nconst num=v=>/^-?[1-9][0-9]{0,17}$/u.test(String(v ?? '')) || v === 0 ? String(v) : 'NULL';\nconst quote=v=>v == null ? 'NULL' : \"N'\" + String(v).replace(/'/g,\"''\") + \"'\";\nconst audit=(kind,chat,id,update,actor,text,attachment,meta)=>{\n if (num(chat)==='NULL') return 'SELECT 0 AS logged;';\n return \"EXEC [workflow].[dbo].PharmacyLogTelegramMessage @bot='customer',@direction='O',@chat_id=\"+num(chat)+\n  \",@message_id=\"+num(id)+\",@update_id=\"+num(update)+\",@actor_id=\"+num(actor)+\n  \",@kind=\"+quote(kind)+\",@text=\"+quote(text)+\",@attachment_id=\"+quote(attachment)+\",@metadata=\"+quote(JSON.stringify(meta))+\";\";\n};\n\nconst envelope=$json;\nconst msg=envelope.result || envelope.body?.result || envelope;\nif (envelope.error || !msg?.chat?.id || !msg?.message_id) throw new Error('CUSTOMER-TELEGRAM-SEND-NOT-CONFIRMED');\nconst photo=Array.isArray(msg.photo) ? msg.photo[msg.photo.length-1] : null;\nconst media = Object.entries({document:msg.document,photo,video:msg.video,voice:msg.voice,\n  audio:msg.audio,video_note:msg.video_note,sticker:msg.sticker,animation:msg.animation}).find(([,v])=>v?.file_id);\nconst kind=msg.contact ? 'contact' : msg.location || msg.venue ? 'location' : media?.[0] || 'text';\nconst callbacks=(msg.reply_markup?.inline_keyboard || []).flat();\nconst token=callbacks.map(button=>String(button.callback_data || '').match(/^q:([0-9a-f-]{36}):/i)?.[1])\n .find(id=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id || ''));\nconst activate=token ? \"EXEC [workflow].[dbo].PharmacyCustomerQuestion @action='activate',@session_id=N'tg-customer:\"+\n num(msg.chat.id)+\"',@token='\"+token+\"';\\n\" : '';\nreturn activate + audit(kind,msg.chat.id,msg.message_id,null,msg.from?.id,msg.text ?? msg.caption,media?.[1]?.file_id,\n  {location:msg.location || msg.venue,contact:msg.contact,file_name:media?.[1]?.file_name,reply_markup:msg.reply_markup});\n})() }}",
+        "options": {}
+      },
+      "id": "b9c93072-2121-43a3-8160-23f86b9b68b6",
+      "name": "SQL - Log Customer Outbound Message",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "position": [
+        176,
+        4048
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "f9a3855f-e7b1-40dc-8553-f6a79449a2e0",
+      "name": "Send Customer Choices - 1 Row",
+      "webhookId": "b0121a3b-5aa5-4421-8cef-27fc379198bb",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        2992
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "7b780d73-e204-4a97-9deb-388d180fe918",
+      "name": "Send Customer Choices - 4 Rows",
+      "webhookId": "3961e296-0efd-4f6d-b87e-6bf15fc51b7a",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        3568
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[4].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[4].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[5].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[5].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "beb1f6d4-eee4-49fc-bbf3-425f7a9780b9",
+      "name": "Send Customer Choices - 6 Rows",
+      "webhookId": "caec2624-f703-4221-a325-89327087e5ba",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        3952
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[4].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[4].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[5].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[5].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[6].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[6].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "0ec62003-f3dc-46cd-bcf8-17c2e5fc69d2",
+      "name": "Send Customer Choices - 7 Rows",
+      "webhookId": "8998c974-f320-4fd1-8cf4-ed32d82c4319",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        4144
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[0].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[1].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[2].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[3].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[4].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[4].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[5].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[5].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[6].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[6].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.nativeKeyboard.rows[7].row.buttons[0].text }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.nativeKeyboard.rows[7].row.buttons[0].additionalFields.callback_data }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "52f6cf8b-c096-4699-954e-63b7d4c7d916",
+      "name": "Send Customer Choices - 8 Rows",
+      "webhookId": "e345292b-c54a-46d7-ad2a-97c80c170aa8",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        4336
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "fdccd6cc-bb62-4d09-ba23-1f3beb0a4b2d",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "yes_no",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "8418a7d8-b055-41f2-9806-431dce842762",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "retry_cancel",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "8f7a36a0-d57e-4e79-8c42-dc7b6bf0d931",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "60571950-4689-4b1d-b61d-1b423a1a1448",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "32ad0b27-8a53-44a5-8b42-4ec132fe2875",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "3",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d8657e3b-efa9-4545-95ff-c9dc8396d6ae",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "4",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9102e332-b8f2-40f1-8c12-9c2afc7172ad",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "5",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b53dfb95-8b5d-48bd-b6e0-f039a5f38b7b",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "6",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "00b185cd-d05b-44ea-95df-0e019810b29c",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "7",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7fda3688-e719-42d0-958c-d86878682bc3",
+                    "leftValue": "={{ $json.nativeLayout }}",
+                    "rightValue": "8",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "49da02e4-4022-4636-8059-d9c634236e4c",
+      "name": "Route Native Customer Choice Layout",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -272,
+        3344
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ad18cf3f-9865-4c0a-9157-f889a5ca8921",
+              "leftValue": "={{ (() => { try { return /^[0-9]+:[A-Za-z0-9_-]{20,}$/.test($env.PHARMACY_CUSTOMER_BOT_TOKEN || ''); } catch { return false; } })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e1c76edc-beda-4cdd-9936-bd78442958c3",
+      "name": "Use Bot API for Location?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -496,
+        5680
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $env.PHARMACY_CUSTOMER_BOT_TOKEN + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {chat_id:$json.chatId,text:\"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + $json.text,parse_mode:'HTML',reply_markup:{keyboard:[[{text:'إرسال موقعي الحالي',request_location:true}]],resize_keyboard:true,one_time_keyboard:true} } }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "id": "28da6176-0c85-4f19-a4a1-ece1561dcafa",
+      "name": "Send Telegram Location Keyboard",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -272,
+        5536
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($('Use Bot API for Location?').first().json.text + '\\nتقدر تبعت موقعك من علامة المرفقات، ثم الموقع.') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "2fdeb231-3e6d-4690-aa4a-fa31aef47691",
+      "name": "Send Checkout Location Instructions",
+      "webhookId": "4bde95e0-0c68-438b-9b23-0676fab2809b",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        5680
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "replyKeyboardRemove",
+        "replyKeyboardRemove": {
+          "remove_keyboard": true
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "3136137c-f6b8-4948-8cd2-fcbce51a52ab",
+      "name": "Send Checkout Receipt",
+      "webhookId": "3fcf6c15-ce08-4f14-9cc8-ef6151ff1171",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        5872
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "تخطي البيانات",
+                    "additionalFields": {
+                      "callback_data": "m:complaint_skip"
+                    }
+                  },
+                  {
+                    "text": "إلغاء الشكوى",
+                    "additionalFields": {
+                      "callback_data": "m:complaint_cancel"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "aa8b05c6-05a0-40e6-a305-4a32eab5cc2b",
+      "name": "Send Complaint Details Options",
+      "webhookId": "0557be31-26f0-49a0-97a9-bbc7cf8a6366",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        5152
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ \"رسالة من بوت الصيدلية المدعوم بالذكاء الاصطناعي. يُرجى مراجعة أي معلومة طبية مع الطبيب أو الصيدلي.\\n\\n\" + ($json.text) }}",
+        "replyMarkup": "inlineKeyboard",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "5d5905c9-33e1-4642-9f92-c832268093f7",
+      "name": "Send Dynamic Customer Keyboard",
+      "webhookId": "a28c2aee-acd1-4ec4-8e88-178b3581a0a3",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -48,
+        4528
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "3fY7TNNyDhRkLYtz",
+          "name": "Pharmacy Customers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8a672e75-57f2-5f77-9be3-b4e859c0891f",
+              "leftValue": "={{ $json.bigKeyboard === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1ada90c-6793-4949-b1d3-3968a3a3ef52",
+      "name": "Use Dynamic Customer Keyboard?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -496,
+        3936
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7c13ceb0-38d4-527b-8136-00cb8dae9baf",
+              "leftValue": "={{ $json.keyboard === 'feedback' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "525c1d68-fa16-4c9d-9c41-ffe18f87f1bd",
+      "name": "Fallback Is Feedback?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -720,
+        3888
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data=$input.first();\nconst err=data.json.error || data.json;\nif (!/\\b(?:400|401|403)\\b|bad request|unauthorized|forbidden/iu.test(String(err.message || err))) throw new Error('TELEGRAM-CUSTOMER-DELIVERY-UNCERTAIN');\nlet source;\ntry { source=$('Build Customer Choice Keyboard').item.json; } catch {}\nif (!source?.inlineKeyboard?.rows?.length) source=$('Prepare Telegram Customer Reply').item.json;\nreturn [{json:{...source,fallbackKeyboard:true}}];"
+      },
+      "id": "cdf896f5-0d7e-48a7-b72b-be21225a70a8",
+      "name": "Restore Customer Native Buttons",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -944,
+        3888
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Prepare Telegram Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "Route Customer Reply Markup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Customer Reply Markup": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Customer Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Use Customer Bot API Feedback Colors?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Complaint Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SQL - Issue Customer Choices",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Quick Actions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Actions Without Search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Use Bot API for Location?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Checkout Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Complaint Details Options",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Issue Customer Choices": {
+      "main": [
+        [
+          {
+            "node": "Build Customer Choice Keyboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Customer Choice Keyboard": {
+      "main": [
+        [
+          {
+            "node": "Customer Choice Keyboard Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Choice Keyboard Ready?": {
+      "main": [
+        [
+          {
+            "node": "Use Customer Bot API Colors?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Quick Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Customer Bot API Colors?": {
+      "main": [
+        [
+          {
+            "node": "Send Colored Customer Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Use Dynamic Customer Keyboard?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Customer Bot API Feedback Colors?": {
+      "main": [
+        [
+          {
+            "node": "Send Colored Customer Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Order Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Complaint Prompt": {
+      "main": [
+        [
+          {
+            "node": "Send Customer Quick Actions",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Order Buttons": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Yes or No": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Colored Customer Buttons": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore Customer Native Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Deferred Search Buttons": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Three Customer Navigation Buttons": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Quick Actions": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Five Customer Navigation Buttons": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Actions Without Search": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Two Customer Choice Rows": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Choices - 1 Row": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Choices - 4 Rows": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Choices - 6 Rows": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Choices - 7 Rows": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Customer Choices - 8 Rows": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Native Customer Choice Layout": {
+      "main": [
+        [
+          {
+            "node": "Send Customer Yes or No",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Deferred Search Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Choices - 1 Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Two Customer Choice Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Three Customer Navigation Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Choices - 4 Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Five Customer Navigation Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Choices - 6 Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Choices - 7 Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Customer Choices - 8 Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Reply Input": {
+      "main": [
+        [
+          {
+            "node": "Prepare Telegram Customer Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Bot API for Location?": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Location Keyboard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Checkout Location Instructions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Location Keyboard": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Checkout Location Instructions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Checkout Location Instructions": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Checkout Receipt": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Complaint Details Options": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Use Dynamic Customer Keyboard?": {
+      "main": [
+        [
+          {
+            "node": "Send Dynamic Customer Keyboard",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route Native Customer Choice Layout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Dynamic Customer Keyboard": {
+      "main": [
+        [
+          {
+            "node": "SQL - Log Customer Outbound Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Customer Native Buttons": {
+      "main": [
+        [
+          {
+            "node": "Fallback Is Feedback?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback Is Feedback?": {
+      "main": [
+        [
+          {
+            "node": "Send Customer Order Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Use Dynamic Customer Keyboard?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "088251ee-1aed-49d2-9903-f89d937c176a",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "aAQz05mzyGLE6iAv",
+  "tags": []
+}

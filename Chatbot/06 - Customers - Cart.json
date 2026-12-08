@@ -1,0 +1,203 @@
+{
+  "name": "06 - Customers - Cart",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "14fa5d7d-2e6c-474e-98d6-54bd6ae2f221",
+      "name": "Customer Cart Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        1728,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nIF DB_NAME() <> N'workflow'\nBEGIN\n SELECT 'cart_error' AS cart_result,'CART-DB' AS cart_error_code,DB_NAME() AS cart_database;\n RETURN;\nEND;\nBEGIN TRY\n EXEC [workflow].[dbo].PharmacyCustomerCart\n @session_id=N'{{ /^tg-customer:[1-9]\\d{0,15}$/.test($json.sessionId || '') ? $json.sessionId : '' }}',\n @action='{{ $json.cartAction === \"cart_number\" ? \"qty_read\" : $json.cartAction === \"cart_quantity\" ? \"read\" : \"browse\" }}',\n @view_ref={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.cartViewRef || '') ? \"'\" + $json.cartViewRef + \"'\" : 'NULL' }};\nEND TRY\nBEGIN CATCH\n SELECT 'cart_error' AS cart_result,ERROR_NUMBER() AS cart_error_number,\n        ERROR_MESSAGE() AS cart_error_message,DB_NAME() AS cart_database;\nEND CATCH;",
+        "options": {}
+      },
+      "id": "64bf2ed2-c531-4598-bfa2-38659e8e0431",
+      "name": "SQL - Read Customer Cart",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        1952,
+        128
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Customer Cart Input').first().json;\nconst rows = $input.all().flatMap(({json})=>Array.isArray(json) ? json :\n  Array.isArray(json.recordset) ? json.recordset :\n  Array.isArray(json.recordsets) ? json.recordsets.flat() : [json]);\nconst active = rows.find(row=>row.cart_result);\nconst result = {cartRows:rows,cartAction:input.cartAction};\nif (active?.cart_result!=='ok') return [{json:result}];\nlet lines;\ntry { lines = JSON.parse(active.cart_json || '[]'); } catch { lines=null; }\nif (!Array.isArray(lines)) return [{json:result}];\n\nconst action=input.cartAction === 'cart_number' ? 'cart_quantity' : input.cartAction;\nconst line=Number(action.match(/^cart_(?:item|edit|remove)_(\\d+)$/u)?.[1] || active.edit_line);\nconst cartId=Number(action.match(/^cart_open_(\\d+)$/u)?.[1]);\nconst mutation = (action,fields={})=>[{json:{...result,cartMutation:action,\n  cartViewRef:active.view_id,sessionId:input.sessionId,...fields}}];\nif (action==='cart_new') return mutation('swap');\nif (cartId>0 && cartId<=2147483647) return mutation('swap',{cartId});\nif (!Number.isInteger(line) || line<1 || line>lines.length) return [{json:result}];\nif (action.startsWith('cart_edit_')) return mutation('edit',{line});\nif (action.startsWith('cart_remove_')) {\n  lines.splice(line-1,1);\n  return mutation('replace',{items:JSON.stringify(lines)});\n}\nif (action==='cart_quantity') {\n  const quantity = Number(input.cartQuantity);\n  if (/^[0-9]+$/.test(String(input.cartQuantity ?? '')) &&\n      Number.isInteger(quantity) && quantity>0 && quantity<=2147483647) {\n    lines[line-1] = {...lines[line-1],quantity};\n    return mutation('qty_save',{line,items:JSON.stringify(lines)});\n  }\n}\nreturn [{json:result}];\n"
+      },
+      "id": "230fe827-fbdf-4152-9417-ce418f7eb5b8",
+      "name": "Plan Customer Cart Change",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2176,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.cartMutation) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "id": "aac81455-56fc-4d8c-97dd-61e8ea981ced"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a84e3f7b-82dd-4604-960a-80b13f6c32f6",
+      "name": "Change Customer Cart?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SET NOCOUNT ON;\nIF DB_NAME() <> N'workflow'\nBEGIN\n SELECT 'cart_error' AS cart_result,'CART-DB' AS cart_error_code,DB_NAME() AS cart_database;\n RETURN;\nEND;\nBEGIN TRY\n EXEC [workflow].[dbo].PharmacyCustomerCart\n @session_id=N'{{ /^tg-customer:[1-9]\\d{0,15}$/.test($json.sessionId || '') ? $json.sessionId : '' }}',\n @action='{{ ['swap','edit','replace','qty_save'].includes($json.cartMutation) ? $json.cartMutation : 'invalid' }}',\n @view_ref={{ /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test($json.cartViewRef || '') ? \"'\" + $json.cartViewRef + \"'\" : 'NULL' }},\n @line={{ Number.isInteger($json.line) && $json.line > 0 && $json.line <= 9999 ? $json.line : 'NULL' }},\n @cart_id={{ Number.isInteger($json.cartId) && $json.cartId > 0 && $json.cartId <= 2147483647 ? $json.cartId : 'NULL' }},\n @items={{ typeof $json.items === 'string' ? \"N'\" + $json.items.replace(/'/g,\"''\") + \"'\" : 'NULL' }};\nEND TRY\nBEGIN CATCH\n SELECT 'cart_error' AS cart_result,ERROR_NUMBER() AS cart_error_number,\n        ERROR_MESSAGE() AS cart_error_message,DB_NAME() AS cart_database;\nEND CATCH;",
+        "options": {}
+      },
+      "id": "84112e1a-85d8-403c-856a-bde10162ebff",
+      "name": "SQL - Save Customer Cart Change",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        2624,
+        48
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "SMpdneC2PPAzsxCu",
+          "name": "Microsoft SQL account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const snapshot = $input.first()?.json || {};\nconst rows = snapshot.cartRows || $input.all().flatMap(({json})=>Array.isArray(json) ? json :\n  Array.isArray(json.recordset) ? json.recordset :\n  Array.isArray(json.recordsets) ? json.recordsets.flat() : [json]);\nconst active = rows.find(row=>row.cart_result);\nconst input = $('Customer Cart Input').first().json;\nif (input.cartAction === 'cart_number' && active?.cart_result === 'cart_skip')\n  return [{json:{...input,cartAction:'',cartNumberUnhandled:true}}];\nconst action = input.cartAction === 'cart_number' ? 'cart_quantity' : input.cartAction;\nconst button=(label,value,style='primary')=>({label:String(label).slice(0,100),value,style});\nconst respond=(reply,choices=[])=>[{json:{reply,choices,choiceOrderId:active?.view_id}}];\nconst parse=value=>{try { const lines=JSON.parse(value || '[]');return Array.isArray(lines)?lines:null; } catch {return null;}};\nconst textOf=(line,i)=>(i+'. '+(line?.product_name || line?.name || 'صنف')+' - '+(line?.quantity ?? '')+' '+(line?.quantity_unit || '')).trim();\nconst menu=button('السلة الحالية','cart_view');\nconst parked=rows.filter(row=>Number(row.cart_id)>0);\nif (!active || active.cart_result==='cart_error') {\n  const failed=active || rows.find(row=>row?.error) || {};\n  const error=failed.error;\n  const message=String(failed.cart_error_message || error?.message ||\n    (typeof error==='string'?error:''));\n  const number=Number(failed.cart_error_number || error?.number || error?.originalError?.info?.number) ||\n    (/could not find stored procedure/i.test(message)?2812:/permission was denied|execute permission/i.test(message)?229:null);\n  const code=failed.cart_error_code==='CART-DB'?'CART-DB':number?'CART-'+number:error?'CART-CONNECTION':'CART-RESPONSE';\n  return [{json:{\n    reply:'تعذّر فتح السلة حالياً. كود المتابعة: '+code+'.',\n    cartDiagnostic:{code,number,database:failed.cart_database || null,message:message || null}\n  }}];\n}\nconst items=parse(active.cart_json);\nif (!items) return respond('تعذّرت قراءة الأصناف في السلة. تواصل مع الصيدلية.');\nconst statuses={\n stale:'السلة أو الاختيار اتغيّر. دي أحدث قائمة.',\n finish_selection:'كمّل اختيار الصنف الحالي أو ألغيه قبل تعديل السلة أو فتح طلب منفصل.',\n finish_delivery:'كمّل بيانات الطلب الجاري قبل الانتقال لطلب منفصل.',\n invalid_cart:'تعذّر حفظ تعديل السلة.',\n cart_limit:'عندك 20 طلب محفوظ. كمّل واحد منهم قبل فتح طلب جديد.',\n new_cart:'بدأنا طلب منفصل. اكتب اسم الصنف والكمية. أي طلب سابق لسه محفوظ.',\n resumed:'تم فتح السلة المحفوظة. اكتب «دليفري» لاستكمالها لما تكون جاهزة.'\n};\nconst banner=statuses[active.cart_result] || '';\nif (active.cart_result==='ok' && action.startsWith('cart_edit_') && items[Number(active.edit_line)-1]) {\n  const line=Number(active.edit_line);\n  return respond('تعديل كمية الصنف رقم '+line+'\\n'+textOf(items[line-1],line)+\n    '\\nاكتب «الكمية الجديدة 2» أو رد على هذه الرسالة بالرقم.',[menu]);\n}\nif (active.cart_result==='ok' && action==='cart_quantity' && snapshot.cartRows) {\n  if (!items[Number(active.edit_line)-1])\n    return respond('اختار الصنف من السلة واضغط «تعديل الكمية» أولًا.',[menu]);\n  return respond('اكتب الكمية الجديدة كعدد صحيح من 1 إلى 2147483647.',[menu]);\n}\nif (active.cart_result==='ok' && action.startsWith('cart_item_')) {\n  const line=Number(action.slice('cart_item_'.length));\n  if (items[line-1]) return respond(textOf(items[line-1],line),[\n    button('تعديل الكمية','cart_edit_'+line),button('حذف الصنف','cart_remove_'+line,'danger'),menu\n  ]);\n}\nif (active.cart_result==='ok' && /^(?:cart_parked|cart_saved_\\d+)$/u.test(action)) {\n  const pages=Math.max(1,Math.ceil(parked.length/5));\n  const page=Math.min(Number(action.split('_')[2])||0,pages-1);\n  const choices=parked.slice(page*5,page*5+5).map(row=>{\n    const lines=parse(row.cart_json) || [];\n    const title=lines[0]?.product_name || lines[0]?.name || 'مسودة توصيل';\n    return button('فتح طلب '+row.cart_id+' - '+title,'cart_open_'+row.cart_id);\n  });\n  if (pages>1) choices.push(button('عرض باقي الطلبات','cart_saved_'+((page+1)%pages)));\n  return respond(parked.length?'اختار السلة المحفوظة اللي عايز تكملها.':'مفيش طلبات منفصلة محفوظة حالياً.',[\n    ...choices,menu,button('طلب جديد منفصل','cart_new','primary')\n  ]);\n}\nconst pages = Math.max(1,Math.ceil(items.length/4));\nconst page = Math.min(Number(action.match(/^cart_page_(\\d+)$/u)?.[1])||0,pages-1);\nconst start=page*4;\nconst choices=items.length ? [button('ابعت الطلب','checkout_send','success')] : [];\nchoices.push(...items.slice(start,start+4).map((line,i)=>\n  button('تعديل أو حذف: '+(line?.product_name || line?.name || 'صنف'),'cart_item_'+(start+i+1))));\nif (pages>1) choices.push(button('عرض باقي الأصناف','cart_page_'+((page+1)%pages)));\nchoices.push(button('طلب جديد منفصل','cart_new','primary'));\nchoices.push(button(parked.length?'الطلبات المحفوظة ('+parked.length+')':'الطلبات المحفوظة','cart_parked'));\nconst heading=items.length\n  ? ['السلة الحالية',...items.slice(start,start+4).map((line,i)=>textOf(line,start+i+1))].join('\\n')\n  : 'السلة الحالية فاضية. اكتب اسم الصنف والكمية.';\nconst changed = active.cart_result==='ok' && !snapshot.cartRows && (action.startsWith('cart_remove_') || action==='cart_quantity')\n  ? (action==='cart_quantity'?'تم تعديل الكمية.':'تم حذف الصنف.') : '';\nconst resume = changed && action==='cart_quantity' &&\n  (active.product_selection_open === true || Number(active.product_selection_open) === 1)\n  ? 'تقدر تكمّل اختيار الصنف الحالي بكتابة اختياره من آخر سؤال عنه.' : '';\nreturn respond([banner,changed,heading,resume].filter(Boolean).join('\\n\\n'),choices);\n"
+      },
+      "id": "60d6decb-b2b3-4cbe-a7a8-75da44ab35cb",
+      "name": "Build Customer Cart Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2848,
+        128
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "SQL - Read Customer Cart": {
+      "main": [
+        [
+          {
+            "node": "Plan Customer Cart Change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Customer Cart Change": {
+      "main": [
+        [
+          {
+            "node": "Change Customer Cart?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Change Customer Cart?": {
+      "main": [
+        [
+          {
+            "node": "SQL - Save Customer Cart Change",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Customer Cart Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SQL - Save Customer Cart Change": {
+      "main": [
+        [
+          {
+            "node": "Build Customer Cart Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Cart Input": {
+      "main": [
+        [
+          {
+            "node": "SQL - Read Customer Cart",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "3unLTuzytFIZbgbU"
+  },
+  "versionId": "7b2f26a3-5f14-47f3-a0ba-d56828c290bc",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "GqDMuvxiE19EY91i",
+  "tags": []
+}

@@ -1,0 +1,1764 @@
+{
+  "name": "Tokens Calculator - Workflow and Global Totals",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        3312,
+        2128
+      ],
+      "id": "4b76bd23-6195-4208-8819-6e0110443dac",
+      "name": "Schedule Trigger1"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "=total_tokens_calculator",
+          "mode": "name"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "keyValue": "Received"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3536,
+        2128
+      ],
+      "id": "2155a0d4-3ae4-4ab5-8896-b68c79667bdc",
+      "name": "Tokens Details Rows1"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        3760,
+        2128
+      ],
+      "id": "270fc055-ed84-43ec-aff5-60c85eb50dc5",
+      "name": "Loop Over Items1"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://localhost:5678/api/v1/executions/' + encodeURIComponent($json.execution_id) + '?includeData=true' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3984,
+        1488
+      ],
+      "id": "0e28c9cd-c121-44bf-88b2-88f61b23534f",
+      "name": "Get Execution Data1",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ONOC2H0vAbKgB7aH",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse one n8n execution response and accumulate model usage.\nconst res = $input.first().json || {};\nconst root = Array.isArray(res) ? (res[0] || {}) : res;\nconst requestedId = String($('Loop Over Items1').first(1, $('Loop Over Items1').context.currentRunIndex).json.execution_id ?? '').trim();\nconst responseId = String(root.id ?? root.executionId ?? '').trim();\nconst execution_id = requestedId;\nconst retry_later = Boolean(res.error) || !requestedId || responseId !== requestedId ||\n  /^(new|running|waiting|unknown)$/i.test(String(root.status ?? ''));\nif (retry_later) return [{json:{execution_id,has_usage:false,retry_later:true}}];\nconst workflow_id = String(root.workflowId ?? root.workflowData?.id ?? '').trim();\nconst workflow_name = String(root.workflowData?.name ?? root.workflow?.name ?? ('Workflow ' + workflow_id)).trim();\nconst runData = root.data?.resultData?.runData || {};\nconst workflowNodes = root.workflowData?.nodes || [];\nconst nodeMap = new Map(workflowNodes.map(n => [n.name, n]));\n\nfunction numeric(value) {\n  if (typeof value === 'number' && Number.isFinite(value)) return value;\n  if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value);\n  return null;\n}\nfunction firstNumber(obj, keys) {\n  for (const key of keys) {\n    const n = numeric(obj?.[key]);\n    if (n !== null) return n;\n  }\n  return null;\n}\nfunction scanObjects(start, max = 3500) {\n  const queue = [start], found = [], visited = new Set();\n  for (let i = 0; i < queue.length && i < max; i++) {\n    const obj = queue[i];\n    if (!obj || typeof obj !== 'object' || visited.has(obj)) continue;\n    visited.add(obj);\n    found.push(obj);\n    if (Array.isArray(obj)) {\n      for (const x of obj) if (x && typeof x === 'object') queue.push(x);\n    } else {\n      for (const x of Object.values(obj)) if (x && typeof x === 'object') queue.push(x);\n    }\n  }\n  return found;\n}\nfunction tokenObject(obj) {\n  if (!obj || Array.isArray(obj)) return null;\n  const input = firstNumber(obj, ['promptTokens', 'prompt_tokens', 'inputTokens', 'input_tokens', 'promptTokenCount', 'inputTokenCount', 'prompt_token_count', 'input_token_count', 'gen_ai.usage.input_tokens', 'llm.tokens.in']);\n  const output = firstNumber(obj, ['completionTokens', 'completion_tokens', 'outputTokens', 'output_tokens', 'candidatesTokenCount', 'outputTokenCount', 'completionTokenCount', 'candidates_token_count', 'gen_ai.usage.output_tokens', 'llm.tokens.out']);\n  const total = firstNumber(obj, ['totalTokens', 'total_tokens', 'totalTokenCount', 'total_token_count', 'gen_ai.usage.total_tokens', 'llm.tokens.total']);\n  if (input === null && output === null && total === null) return null;\n  if ((input ?? 0) < 0 || (output ?? 0) < 0 || (total ?? 0) < 0) return null;\n  return {input_tokens: input ?? 0, output_tokens: output ?? 0, total_tokens: total ?? ((input ?? 0) + (output ?? 0)), hasParts: input !== null && output !== null};\n}\nfunction getUsage(run) {\n  // One usage record per run: tracing first, otherwise best usage metadata in the run.\n  const trace = tokenObject(run.metadata?.tracing);\n  if (trace && (trace.hasParts || trace.total_tokens > 0)) return trace;\n  const candidates = [];\n  for (const obj of scanObjects(run.data || {})) {\n    const parsed = tokenObject(obj);\n    if (parsed) candidates.push(parsed);\n  }\n  if (!candidates.length) return null;\n  // Choose the most complete counter, not the sum of repeated nested copies.\n  candidates.sort((a, b) => Number(b.hasParts) - Number(a.hasParts) || b.total_tokens - a.total_tokens);\n  return candidates[0];\n}\nfunction modelName(run, wfNode, nodeName) {\n  const trace = run.metadata?.tracing || {};\n  const names = [trace['gen_ai.request.model'], trace['gen_ai.response.model'], trace.model,\n    wfNode?.parameters?.modelName,\n    wfNode?.parameters?.model?.value,\n    wfNode?.parameters?.model,\n    wfNode?.parameters?.options?.model,\n    run.inputOverride?.model,\n  ];\n  for (const o of scanObjects(run.data || {}, 750)) {\n    for (const key of ['model_name', 'modelName', 'model_id', 'modelId', 'model']) if (o[key]) names.push(o[key]);\n  }\n  for (const v of names) if (typeof v === 'string' && v.trim()) return v.trim();\n  return nodeName; // fallback: node name, not a guessed model identifier\n}\nfunction kind(nodeName, wfNode, run) {\n  const type = String(wfNode?.type || '').toLowerCase();\n  const name = nodeName.toLowerCase();\n  if (type.includes('.agent') || type.includes('.chain') || name.includes('ai agent')) return 'agent';\n  if (type.includes('lmchat') || type.includes('lmlanguage') || type.includes('lmmodel') ||\n      /chat model|openrouter|openai|anthropic|gemini|groq|mistral|ollama|\\bllm\\b/i.test(name) ||\n      run?.data?.ai_languageModel) return 'model';\n  if (type.includes('.agent') || type.includes('.chain') || name.includes('ai agent') ||\n      run?.metadata?.tracing?.['gen_ai.request.model']) return 'agent';\n  return 'other';\n}\n\nconst modelsFound = [], agentFallback = [];\nfor (const [nodeName, runs] of Object.entries(runData)) {\n  if (!Array.isArray(runs)) continue;\n  const wfNode = nodeMap.get(nodeName);\n  for (const run of runs) {\n    const usage = getUsage(run || {});\n    if (!usage) continue;\n    const category = kind(nodeName, wfNode, run);\n    const event = {model: modelName(run, wfNode, nodeName), ...usage};\n    if (category === 'model') modelsFound.push(event);\n    else if (category === 'agent') agentFallback.push(event);\n  }\n}\n// Agent outputs may duplicate sub-node model usage, so never add both.\nconst selected = modelsFound.length ? modelsFound : agentFallback;\nconst aggregate = new Map();\nfor (const x of selected) {\n  if (!aggregate.has(x.model)) aggregate.set(x.model, {model: x.model, runs_count: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0});\n  const item = aggregate.get(x.model);\n  item.runs_count += 1;\n  item.input_tokens += x.input_tokens;\n  item.output_tokens += x.output_tokens;\n  item.total_tokens += x.total_tokens;\n}\nconst models = [...aggregate.values()];\nconst sums = models.reduce((acc, x) => {\n  acc.input_tokens += x.input_tokens;\n  acc.output_tokens += x.output_tokens;\n  acc.total_tokens += x.total_tokens;\n  acc.runs_count += x.runs_count;\n  return acc;\n}, {input_tokens: 0, output_tokens: 0, total_tokens: 0, runs_count: 0});\nreturn [{json: {\n  execution_id, workflow_id, workflow_name,\n  models, totalModelRuns: sums.runs_count,\n  input_tokens: sums.input_tokens, output_tokens: sums.output_tokens, total_tokens: sums.total_tokens,\n  model_name: models.length === 1 ? models[0].model : (models.length ? models.map(x => x.model).join(', ') : ''),\n  has_usage: Boolean(execution_id && workflow_id && models.length),\n  usage_source: modelsFound.length ? 'model_nodes' : (agentFallback.length ? 'agent_fallback' : 'not_found'),\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4208,
+        1488
+      ],
+      "id": "f0d75110-a737-491e-a2a5-c6ba32ec7581",
+      "name": "Classify Tokens1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "67c0ac4f-7445-4d84-9c60-e31b8b5a0b1a",
+              "leftValue": "={{ $json.has_usage }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4656,
+        1552
+      ],
+      "id": "47f57bb2-bf9e-44e4-ae44-44167374239f",
+      "name": "Has Token Usage?1"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "=total_tokens_calculator",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "keyValue": "={{ $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json.execution_id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "Received"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Processing",
+            "model_name": "={{ $json.model_name }}",
+            "input_tokens": "={{ $json.input_tokens }}",
+            "output_tokens": "={{ $json.output_tokens }}",
+            "total_tokens": "={{ $json.total_tokens }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "model_name",
+              "displayName": "model_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "input_tokens",
+              "displayName": "input_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "output_tokens",
+              "displayName": "output_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_tokens",
+              "displayName": "total_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "input_rate",
+              "displayName": "input_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_rate",
+              "displayName": "output_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "total_cost",
+              "displayName": "total_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "input_msg",
+              "displayName": "input_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_msg",
+              "displayName": "output_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4880,
+        1456
+      ],
+      "id": "31097021-ab60-4626-aa60-2abdcb03fcf6",
+      "name": "Update Tokens Details1",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "=total_tokens_calculator",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "keyValue": "={{ $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json.execution_id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "Received"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "NeedsReview"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "model_name",
+              "displayName": "model_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "input_tokens",
+              "displayName": "input_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "output_tokens",
+              "displayName": "output_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_tokens",
+              "displayName": "total_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "input_rate",
+              "displayName": "input_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "output_rate",
+              "displayName": "output_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_cost",
+              "displayName": "total_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "input_msg",
+              "displayName": "input_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "output_msg",
+              "displayName": "output_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4880,
+        1936
+      ],
+      "id": "345f7331-a04f-40d0-9a13-b5a9ade4fba6",
+      "name": "Mark Needs Review1",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "={{ $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json.workflow_name + '-' + $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json.workflow_id }}",
+        "columns": {
+          "column": [
+            {
+              "name": "workflow_id"
+            },
+            {
+              "name": "workflow_name"
+            },
+            {
+              "name": "model_name"
+            },
+            {
+              "name": "runs_count",
+              "type": "number"
+            },
+            {
+              "name": "total_input_tokens",
+              "type": "number"
+            },
+            {
+              "name": "total_output_tokens",
+              "type": "number"
+            },
+            {
+              "name": "total_tokens",
+              "type": "number"
+            },
+            {
+              "name": "total_input_cost",
+              "type": "number"
+            },
+            {
+              "name": "total_output_cost",
+              "type": "number"
+            },
+            {
+              "name": "total_cost",
+              "type": "number"
+            },
+            {
+              "name": "execution_id"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        5328,
+        1456
+      ],
+      "id": "490b1d5a-9fd2-42c0-a0e3-10f86de43516",
+      "name": "Create Workflow Table1",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "={{ $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json.workflow_name + '-' + $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json.workflow_id }}",
+          "mode": "name"
+        },
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        5552,
+        1392
+      ],
+      "id": "cb049b55-f0e6-41fd-bcfa-0ad29eb40eeb",
+      "name": "Get Existing Model Rows1",
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Input: all existing rows from this workflow's Data Table (or an empty placeholder).\n// One row in the output per distinct model used in the CURRENT execution.\nconst current = $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json;\nconst oldRows = $input.all().map(i => i.json || {}).filter(r => r.model_name);\nconst byModel = new Map();\nfor (const row of oldRows) {\n  const key = String(row.model_name).trim();\n  if (byModel.has(key)) throw new Error('Duplicate model rows in workflow table: ' + key + '. Merge them before continuing.');\n  byModel.set(key, row);\n}\nfunction num(x) {\n  const n = Number(x);\n  return Number.isFinite(n) ? n : 0;\n}\nfunction ledger(raw) {\n  if (raw === null || raw === undefined || String(raw).trim() === '') return [];\n  const s = String(raw).trim();\n  try {\n    const arr = JSON.parse(s);\n    if (Array.isArray(arr)) return [...new Set(arr.map(x => String(x)))];\n  } catch (e) {}\n  // Legacy table stored just one execution_id.\n  return [s];\n}\nconst output = [];\nfor (const m of current.models) {\n  const existing = byModel.get(m.model) || {};\n  const ids = ledger(existing.execution_id);\n  const alreadyIncluded = ids.includes(String(current.execution_id));\n  if (!alreadyIncluded) ids.push(String(current.execution_id));\n  const factor = alreadyIncluded ? 0 : 1;\n  output.push({json: {\n    workflow_id: current.workflow_id,\n    workflow_name: current.workflow_name,\n    model_name: m.model,\n    runs_count: num(existing.runs_count) + factor * num(m.runs_count),\n    total_input_tokens: num(existing.total_input_tokens) + factor * num(m.input_tokens),\n    total_output_tokens: num(existing.total_output_tokens) + factor * num(m.output_tokens),\n    total_tokens: num(existing.total_tokens) + factor * num(m.total_tokens),\n    execution_id: JSON.stringify(ids),\n  }});\n}\nif (!output.length) throw new Error('No model usage detected, nothing to upsert');\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5776,
+        1312
+      ],
+      "id": "d13589bc-9afe-4f6f-86e9-354f648f334f",
+      "name": "Build Accumulated Totals1",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "={{ $json.workflow_name + '-' + $json.workflow_id }}",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "model_name",
+              "keyValue": "={{ $json.model_name }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "workflow_id": "={{ $json.workflow_id }}",
+            "workflow_name": "={{ $json.workflow_name }}",
+            "model_name": "={{ $json.model_name }}",
+            "runs_count": "={{ $json.runs_count }}",
+            "total_input_tokens": "={{ $json.total_input_tokens }}",
+            "total_output_tokens": "={{ $json.total_output_tokens }}",
+            "total_tokens": "={{ $json.total_tokens }}",
+            "execution_id": "={{ $json.execution_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "model_name",
+              "displayName": "model_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "runs_count",
+              "displayName": "runs_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_input_tokens",
+              "displayName": "total_input_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_output_tokens",
+              "displayName": "total_output_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_tokens",
+              "displayName": "total_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        6000,
+        1248
+      ],
+      "id": "662cfe6a-65c5-4323-83ba-929c42eac086",
+      "name": "Upsert Model Totals1",
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Return exactly one item after ALL model Upsert rows succeeded.\nconst processed = $input.all();\nif (!processed.length) throw new Error('No global model summary rows were saved');\nconst current = $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json;\nconst savedModels = new Set(processed.filter(item => !item.json?.error).map(item => String(item.json?.model_name ?? '').trim()));\nif (current.models.some(model => !savedModels.has(model.model))) {\n  throw new Error('At least one model total was not confirmed by the upsert');\n}\nreturn [{json:{execution_id:current.execution_id, workflow_id:current.workflow_id, saved_models:processed.length}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7344,
+        960
+      ],
+      "id": "c67e92ba-fa46-4401-8f8f-42e3754979b7",
+      "name": "Prepare Completion1",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "total_tokens_calculator",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "keyValue": "={{ $json.execution_id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "Processing"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Completed"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "model_name",
+              "displayName": "model_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "input_tokens",
+              "displayName": "input_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_tokens",
+              "displayName": "output_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "total_tokens",
+              "displayName": "total_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "input_rate",
+              "displayName": "input_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_rate",
+              "displayName": "output_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "total_cost",
+              "displayName": "total_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "input_msg",
+              "displayName": "input_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_msg",
+              "displayName": "output_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        7568,
+        880
+      ],
+      "id": "1ce5eb1e-f879-4e11-8acc-01b55c129ebc",
+      "name": "Mark Execution Completed1",
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collapse per-workflow upsert results to ONE item per execution.\nconst saved = $input.all();\nconst current = $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json;\nif (!Array.isArray(current.models) || current.models.length === 0) {\n  throw new Error('No models available to update global totals');\n}\nconst savedModels = new Set(saved.filter(item => !item.json?.error).map(item => String(item.json?.model_name ?? '').trim()));\nif (current.models.some(model => !savedModels.has(model.model))) {\n  throw new Error('At least one model total was not confirmed by the upsert');\n}\nreturn [{json: {\n  execution_id: String(current.execution_id),\n  workflow_id: String(current.workflow_id),\n  workflow_name: current.workflow_name,\n  models_count: current.models.length,\n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6224,
+        1248
+      ],
+      "id": "252885e0-36fb-4b14-b894-bbd9f722a920",
+      "name": "Prepare Global Update1",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "all_projects_model_totals",
+        "columns": {
+          "column": [
+            {
+              "name": "model_name"
+            },
+            {
+              "name": "runs_count",
+              "type": "number"
+            },
+            {
+              "name": "total_input_tokens",
+              "type": "number"
+            },
+            {
+              "name": "total_output_tokens",
+              "type": "number"
+            },
+            {
+              "name": "total_tokens",
+              "type": "number"
+            },
+            {
+              "name": "workflows_count",
+              "type": "number"
+            },
+            {
+              "name": "workflow_ids"
+            },
+            {
+              "name": "execution_id"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        6448,
+        1168
+      ],
+      "id": "65320eaa-83d1-4ec7-acd5-058ac3d11ea2",
+      "name": "Create All Projects Table1",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "=all_projects_model_totals",
+          "mode": "name"
+        },
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        6672,
+        1104
+      ],
+      "id": "115856ec-2c8d-45d7-b174-c32237388dd7",
+      "name": "Get All Projects Model Rows1",
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Add the current execution's model usage to ALL-PROJECTS totals.\n// The execution ledger makes retries idempotent even if a previous run failed\n// after global Upsert but before marking the source execution Completed.\nconst current = $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json;\nconst oldRows = $input.all().map(x => x.json || {}).filter(x => x.model_name);\nconst byModel = new Map();\nfor (const row of oldRows) {\n  const key = String(row.model_name).trim();\n  if (byModel.has(key)) throw new Error('Duplicate model in all_projects_model_totals: ' + key);\n  byModel.set(key, row);\n}\nfunction number(v) {\n  const x = Number(v);\n  if (!Number.isFinite(x) || x < 0) throw new Error('Invalid existing token number: ' + v);\n  return x;\n}\nfunction count(v) {\n  return v === null || v === undefined || v === '' ? 0 : number(v);\n}\nfunction ledger(raw) {\n  if (raw === null || raw === undefined || String(raw).trim() === '') return [];\n  const rawString = String(raw).trim();\n  try {\n    const list = JSON.parse(rawString);\n    if (Array.isArray(list)) return [...new Set(list.map(x => String(x)))];\n  } catch (e) {}\n  return [rawString]; // backward-compatibility with a single ID value\n}\nif (!current.execution_id || !current.workflow_id || !Array.isArray(current.models) || !current.models.length) {\n  throw new Error('Current execution is missing a workflow ID, execution ID, or model usage');\n}\nconst output = [];\nfor (const m of current.models) {\n  const modelName = String(m.model || '').trim();\n  if (!modelName) throw new Error('Model without name in current usage');\n  const previous = byModel.get(modelName) || {};\n  const executionIds = ledger(previous.execution_id);\n  const workflowIds = ledger(previous.workflow_ids);\n  const included = executionIds.includes(String(current.execution_id));\n  const delta = included ? 0 : 1;\n  if (!included) executionIds.push(String(current.execution_id));\n  if (!workflowIds.includes(String(current.workflow_id))) workflowIds.push(String(current.workflow_id));\n  output.push({json:{\n    model_name: modelName,\n    runs_count: count(previous.runs_count) + delta * number(m.runs_count),\n    total_input_tokens: count(previous.total_input_tokens) + delta * number(m.input_tokens),\n    total_output_tokens: count(previous.total_output_tokens) + delta * number(m.output_tokens),\n    total_tokens: count(previous.total_tokens) + delta * number(m.total_tokens),\n    workflows_count: workflowIds.length,\n    workflow_ids: JSON.stringify(workflowIds),\n    execution_id: JSON.stringify(executionIds),\n  }});\n}\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6896,
+        1024
+      ],
+      "id": "98025e46-500e-48e1-bf0c-de3478408767",
+      "name": "Build Global Model Totals1",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "all_projects_model_totals",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "model_name",
+              "keyValue": "={{ $json.model_name }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "model_name": "={{ $json.model_name }}",
+            "runs_count": "={{ $json.runs_count }}",
+            "total_input_tokens": "={{ $json.total_input_tokens }}",
+            "total_output_tokens": "={{ $json.total_output_tokens }}",
+            "total_tokens": "={{ $json.total_tokens }}",
+            "workflows_count": "={{ $json.workflows_count }}",
+            "workflow_ids": "={{ $json.workflow_ids }}",
+            "execution_id": "={{ $json.execution_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "model_name",
+              "displayName": "model_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "runs_count",
+              "displayName": "runs_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_input_tokens",
+              "displayName": "total_input_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_output_tokens",
+              "displayName": "total_output_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "total_tokens",
+              "displayName": "total_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflows_count",
+              "displayName": "workflows_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "workflow_ids",
+              "displayName": "workflow_ids",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        7120,
+        960
+      ],
+      "id": "c2cbbc70-f357-428e-8427-5197b2e07c54",
+      "name": "Upsert All Projects Totals1",
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "04936082-e984-430d-aa1a-4db9e4f61fe8",
+              "leftValue": "={{ $json.retry_later === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4432,
+        1552
+      ],
+      "id": "2fc2d977-0273-47a6-8ddf-d634a3d5fb5a",
+      "name": "Retry Fetch Later?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f2e02d9d-855a-4a6b-8dc9-1e3d2b1a500f",
+              "leftValue": "={{ $json.status === \"Processing\" && !!$json.execution_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5104,
+        1456
+      ],
+      "id": "8b93cf9b-3818-4069-a14d-9c30d9ffb795",
+      "name": "Detail Is Processing?"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "total_tokens_calculator",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "execution_id",
+              "keyValue": "={{ $('Classify Tokens1').first(0, $('Loop Over Items1').context.currentRunIndex).json.execution_id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "Processing"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Received"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "execution_id",
+              "displayName": "execution_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_id",
+              "displayName": "workflow_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "model_name",
+              "displayName": "model_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "input_tokens",
+              "displayName": "input_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_tokens",
+              "displayName": "output_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "total_tokens",
+              "displayName": "total_tokens",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "input_rate",
+              "displayName": "input_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_rate",
+              "displayName": "output_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "total_cost",
+              "displayName": "total_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "input_msg",
+              "displayName": "input_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "output_msg",
+              "displayName": "output_msg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        7792,
+        1456
+      ],
+      "id": "5a00253d-7132-4fbd-9dfe-accd295b13a0",
+      "name": "Reset Failed Processing to Received",
+      "alwaysOutputData": true
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger1": {
+      "main": [
+        [
+          {
+            "node": "Tokens Details Rows1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tokens Details Rows1": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items1": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Get Execution Data1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Execution Data1": {
+      "main": [
+        [
+          {
+            "node": "Classify Tokens1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Tokens1": {
+      "main": [
+        [
+          {
+            "node": "Retry Fetch Later?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Token Usage?1": {
+      "main": [
+        [
+          {
+            "node": "Update Tokens Details1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Needs Review1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Tokens Details1": {
+      "main": [
+        [
+          {
+            "node": "Detail Is Processing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Needs Review1": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Workflow Table1": {
+      "main": [
+        [
+          {
+            "node": "Get Existing Model Rows1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Existing Model Rows1": {
+      "main": [
+        [
+          {
+            "node": "Build Accumulated Totals1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Accumulated Totals1": {
+      "main": [
+        [
+          {
+            "node": "Upsert Model Totals1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Model Totals1": {
+      "main": [
+        [
+          {
+            "node": "Prepare Global Update1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Completion1": {
+      "main": [
+        [
+          {
+            "node": "Mark Execution Completed1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Execution Completed1": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Global Update1": {
+      "main": [
+        [
+          {
+            "node": "Create All Projects Table1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create All Projects Table1": {
+      "main": [
+        [
+          {
+            "node": "Get All Projects Model Rows1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get All Projects Model Rows1": {
+      "main": [
+        [
+          {
+            "node": "Build Global Model Totals1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Global Model Totals1": {
+      "main": [
+        [
+          {
+            "node": "Upsert All Projects Totals1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reset Failed Processing to Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert All Projects Totals1": {
+      "main": [
+        [
+          {
+            "node": "Prepare Completion1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry Fetch Later?": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Token Usage?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detail Is Processing?": {
+      "main": [
+        [
+          {
+            "node": "Create Workflow Table1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reset Failed Processing to Received": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "0fb0df47-8f1d-4220-a2e5-f8e914115146",
+  "meta": {
+    "instanceId": "9864951ea4472b9d0ea716c66bb2527efb446aa6309ab9f74077ab1db432402b"
+  },
+  "nodeGroups": [],
+  "id": "9qQWz2sbYol4bZMP",
+  "tags": []
+}
